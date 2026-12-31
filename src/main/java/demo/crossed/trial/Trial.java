@@ -93,6 +93,20 @@ public record Trial(String[] arms, double[][] time, int[][] event) {
         return s.length() > 1 && s.startsWith("\"") && s.endsWith("\"") ? s.substring(1, s.length() - 1).strip() : s;
     }
 
+    /** The strength of the crossing, as {@link Simulation.Batch#strength} has it for the simulated trials of the design. */
+    public double strength(Smoother.Curve control, Smoother.Curve treated, Design design) {
+        var marks = new double[2][Simulation.MARKS];
+        for (int arm = 0; arm < 2; arm++) {
+            double[] sorted = time[arm].clone();
+            Arrays.sort(sorted);
+            for (int k = 0; k < Simulation.MARKS; k++) {
+                int risk = (k + 1) * Simulation.riskStep(design);
+                marks[arm][k] = risk <= sorted.length ? sorted[sorted.length - risk] : -1;
+            }
+        }
+        return Crossing.strength(new double[] {control.end(), treated.end()}, marks, (arm, t) -> Crossing.at(arm == 0 ? control : treated, t));
+    }
+
     public double latest() {
         return Math.max(Arrays.stream(time[0]).max().orElse(0), Arrays.stream(time[1]).max().orElse(0));
     }

@@ -48,13 +48,13 @@ public final class Summary {
         byTime = new double[2][(int) Math.min(400, Math.ceil(gridEnd * 1.5 / interval)) + 1][3];
     }
 
-    /** @param observed the share of a real trial, to count those that cross as much; or less than 0 */
+    /** @param observed the strength of the crossing in a real trial, to count those that cross as strongly; or less than 0 */
     public void add(Simulation.Batch batch, double observed) {
         least = batch.fewest();
         shares = Arrays.copyOf(shares, trials + batch.trials());
         for (int i = 0; i < batch.trials(); i++) {
             crossed += batch.crossed(i) ? 1 : 0;
-            atLeast += observed >= 0 && batch.share(i) >= observed - 1e-6 ? 1 : 0;
+            atLeast += observed >= 0 && batch.strength(i) >= observed - 1e-6 ? 1 : 0;
             shares[trials + i] = batch.share(i);
             for (int k = 0; k <= Simulation.MARKS; k++) { // the first entry is the rule of the study: to the end of the curves
                 float a = k == 0 ? batch.end()[2 * i] : batch.marks()[2 * i * Simulation.MARKS + k - 1];

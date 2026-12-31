@@ -33,6 +33,23 @@ public final class Simulation {
             return above[2 * i];
         }
 
+        /** See {@link Crossing#strength}. */
+        public double strength(int i) {
+            var ends = new double[] {end[2 * i], end[2 * i + 1]};
+            var at = new double[2][MARKS];
+            for (int k = 0; k < MARKS; k++) {
+                at[0][k] = marks[2 * i * MARKS + k];
+                at[1][k] = marks[(2 * i + 1) * MARKS + k];
+            }
+            return Crossing.strength(ends, at, (arm, time) -> {
+                int row = 2 * i + (int) arm;
+                double place = time / end[row] * (Smoother.POINTS - 1);
+                int k = Math.min((int) place, Smoother.POINTS - 2);
+                double a = curves[row * Smoother.POINTS + k];
+                return a + (place - k) * (curves[row * Smoother.POINTS + k + 1] - a);
+            });
+        }
+
         public float firstTime(int i) {
             return above[2 * i + 1];
         }

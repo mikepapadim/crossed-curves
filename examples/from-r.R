@@ -18,8 +18,8 @@ mine <- ask("trial?control=control", \(r) req_body_raw(r, table, "text/csv"))
 settings <- Filter(Negate(is.null), mine$settings)
 settings$trials <- 10000
 like <- ask("simulate", \(r) req_body_json(r, settings))
-cat(sprintf("The curves cross for %.0f %% of the time. By chance, %.1f %% of the trials cross as much.\n",
-            100 * mine$share, 100 * like$atLeastAsMuch / like$trials))
+cat(sprintf("The treated hazard is at or above control for %.0f %% of the time. By chance, %.1f %% of the trials cross as strongly.\n",
+            100 * mine$share, 100 * like$asStrong / like$trials))
 
 # 3. The curves, to plot them yourself
 matplot(like$control$time, cbind(like$control$middle, like$treated$middle), type = "l", lty = 1, xlab = "Time", ylab = "Hazard")

@@ -175,17 +175,15 @@ function show() {
   if (view === 'trial' && trial) verdict();
 }
 function verdict() {
-  const much = result.atLeastAsMuch / result.trials;
+  const strong = result.asStrong / result.trials, of = `Of ${result.trials.toLocaleString('en')} simulated trials with the same assumptions and a hazard ratio that never changes,`;
+  const limits = 'This describes what chance can do under the assumptions below. It does not prove that the hazards are proportional, or that they are not.';
   $('verdict').hidden = false;
-  if (trial.fit.ratio >= 1) {
-    $('verdict-text').textContent = `${trial.arms[1]} has the higher hazard overall, so this rule cannot judge the crossing.`;
-    $('verdict-more').textContent = 'The study counts a trial as crossed when the treated hazard reaches that of control. Here it is higher from the start. Choose the other arm as control to ask the same question the other way round.';
-  } else if (!trial.crossed) {
+  if (!trial.crossed || trial.strength === 0) {
     $('verdict-text').textContent = 'The smoothed hazards of this trial do not cross.';
-    $('verdict-more').textContent = `In simulated trials like it, with the same hazard ratio at all times, they cross in ${percent(result.rate)}.`;
+    $('verdict-more').textContent = trial.crossed ? `${trial.arms[1]} has the higher hazard, all the time that enough patients are at risk.` : `${of} ${percent(result.rate)} cross.`;
   } else {
-    $('verdict-text').textContent = much >= .2 ? 'A crossing like this one is common, even if the hazard ratio never changes.' : much >= .05 ? 'A crossing like this one is not unusual, even if the hazard ratio never changes.' : 'A crossing like this one is uncommon if the hazard ratio never changes.';
-    $('verdict-more').textContent = `The treated arm is at or above control for ${percent(trial.share)} of the compared time, first at time ${short(trial.firstTime)}. Of ${result.trials.toLocaleString('en')} simulated trials with a constant hazard ratio, ${percent(result.rate)} cross, and ${percent(much, 1)} for as large a share. This describes what chance can do under the assumptions below. It does not prove that the hazards are proportional, or that they are not.`;
+    $('verdict-text').textContent = strong >= .2 ? 'A crossing as strong as this one is common, even if the hazard ratio never changes.' : strong >= .05 ? 'A crossing as strong as this one is not unusual, even if the hazard ratio never changes.' : 'A crossing as strong as this one is uncommon if the hazard ratio never changes.';
+    $('verdict-more').textContent = `${of} ${percent(strong, 1)} cross at least as strongly. A crossing is strong if the treatment looks clearly better at some times and clearly worse at others, while many patients are at risk. ${limits}`;
   }
   const f = trial.fit;
   $('settings-note').textContent = `Fitted to your trial: Weibull times with a hazard ratio of ${short(f.ratio)} (about ${short(f.low)} to ${short(f.high)}), and Weibull censoring. Change them to see how much the answer depends on them.`;
@@ -294,7 +292,7 @@ settings <- Filter(Negate(is.null), mine$settings)
 settings$trials <- 10000
 s <- request(server) |> req_url_path_append("simulate") |> req_body_json(settings) |>
   req_perform() |> resp_body_json(simplifyVector = TRUE)
-s$atLeastAsMuch / s$trials # share of simulated trials that cross at least as much as yours`;
+s$asStrong / s$trials # share of simulated trials that cross at least as strongly as yours`;
 }
 
 document.querySelectorAll('nav button').forEach(b => { b.onclick = () => open(b.dataset.view); });

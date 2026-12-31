@@ -47,11 +47,11 @@ public class LabApi {
      * @param interval of time for the table of errors
      * @param curves how many trials to return with their curves, at most 200
      * @param smoother muhaz (if left out) or bshazard: whose method to follow
-     * @param observedShare of a real trial: counts the simulated trials that cross at least as much
+     * @param observedStrength of the crossing in a real trial, from /api/trial: counts the simulated trials that cross at least as strongly
      */
     public record Request(Integer patients, Integer treatedPatients, Double shape, Double scale, Double hazardRatio, Double second, Double shape2, Double scale2,
             Double treatedShape, Double treatedScale, Double censoringShape, Double censoringScale, Double followUp, Double step,
-            Integer seed, Integer first, Integer trials, Double interval, Double until, Integer curves, Double observedShare, String smoother) {
+            Integer seed, Integer first, Integer trials, Double interval, Double until, Integer curves, Double observedStrength, String smoother) {
 
         Design design() {
             int n = or(patients, 1000);
@@ -97,12 +97,12 @@ public class LabApi {
     }
 
     /** @param crossed trials whose curves cross, by the rule of the study @param low and high: 95 % interval of the rate, from the number of trials alone */
-    public record Result(int trials, int crossed, double rate, double low, double high, Integer atLeastAsMuch, List<Summary.Trusted> trusted, int[] shares,
+    public record Result(int trials, int crossed, double rate, double low, double high, Integer asStrong, List<Summary.Trusted> trusted, int[] shares,
             List<Summary.Band> control, List<Summary.Band> treated, List<Summary.Error> controlByTime, List<Summary.Error> controlByRisk,
             List<Summary.Error> treatedByTime, List<Summary.Error> treatedByRisk, List<Pair> curves, String device, double seconds, Request settings) {
     }
 
-    public record Read(String[] arms, int[] patients, int[] events, double[] ends, double[][] hazards, boolean crossed, double share, Double firstTime, double[][] atRiskTimes, int[] atRisk,
+    public record Read(String[] arms, int[] patients, int[] events, double[] ends, double[][] hazards, boolean crossed, double share, double strength, Double firstTime, double[][] atRiskTimes, int[] atRisk,
             Fit fit, Request settings) {
     }
 
@@ -151,7 +151,7 @@ public class LabApi {
         if (!(until > 0) || !(interval > 0)) {
             throw new IllegalArgumentException("The interval and the end of the axis must be more than 0");
         }
-        Lab.Outcome outcome = lab.simulate(design, Request.or(r.seed, 1), first, trials, interval, until, Request.or(r.observedShare, -1), r.splines());
+        Lab.Outcome outcome = lab.simulate(design, Request.or(r.seed, 1), first, trials, interval, until, Request.or(r.observedStrength, -1), r.splines());
         Summary summary = outcome.summary();
         double[] range = Summary.interval(summary.crossed(), trials);
         var pairs = new ArrayList<Pair>();
@@ -159,7 +159,7 @@ public class LabApi {
         for (int i = 0; i < Math.min(Math.min(200, Request.or(r.curves, 0)), sample.trials()); i++) {
             pairs.add(new Pair(sample.end()[2 * i], part(sample.curves(), 2 * i), sample.end()[2 * i + 1], part(sample.curves(), 2 * i + 1), sample.share(i)));
         }
-        return new Result(trials, summary.crossed(), (double) summary.crossed() / trials, range[0], range[1], r.observedShare == null ? null : summary.atLeast(), summary.trusted(), summary.shares(),
+        return new Result(trials, summary.crossed(), (double) summary.crossed() / trials, range[0], range[1], r.observedStrength == null ? null : summary.atLeast(), summary.trusted(), summary.shares(),
                 summary.band(0), summary.band(1), summary.byTime(0), summary.byRisk(0), summary.byTime(1), summary.byRisk(1), pairs, lab.device(), outcome.seconds(), r);
     }
 
@@ -179,6 +179,7 @@ public class LabApi {
         Fit fit = Fit.of(trial.time(), trial.event());
         Design design = trial.proportional(fit);
         Crossing crossing = Crossing.of(a, b, design.step());
+        double strength = trial.strength(a, b, design);
         int[] atRisk = {10, 25, 50, 100, 200};
         var times = new double[2][atRisk.length];
         for (int arm = 0; arm < 2; arm++) {
@@ -190,9 +191,9 @@ public class LabApi {
         }
         double until = 1.05 * Math.max(a.end(), b.end());
         var settings = new Request(design.control().patients(), design.treated().patients(), fit.shape(), fit.scale(), fit.ratio(), null, null, null, null, null, design.censoringShape(), design.censoringScale(),
-                design.followUp(), design.step(), 1, 0, 1000, until / 20, until, 0, crossing.share(), splines ? "bshazard" : "muhaz");
+                design.followUp(), design.step(), 1, 0, 1000, until / 20, until, 0, strength, splines ? "bshazard" : "muhaz");
         return new Read(trial.arms(), new int[] {trial.time()[0].length, trial.time()[1].length}, new int[] {java.util.Arrays.stream(trial.event()[0]).sum(), java.util.Arrays.stream(trial.event()[1]).sum()},
-                new double[] {a.end(), b.end()}, new double[][] {a.hazard(), b.hazard()}, crossing.crossed(), crossing.share(), crossing.crossed() ? crossing.first() : null, times, atRisk, fit, settings);
+                new double[] {a.end(), b.end()}, new double[][] {a.hazard(), b.hazard()}, crossing.crossed(), crossing.share(), strength, crossing.crossed() ? crossing.first() : null, times, atRisk, fit, settings);
     }
 
     /** The code that the page shows. */
