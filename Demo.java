@@ -34,5 +34,5 @@
 //FILES example.csv=src/main/resources/example.csv
 //FILES code/Kernels.java=src/main/java/demo/crossed/trial/Kernels.java
 //FILES code/Spline.java=src/main/java/demo/crossed/trial/Spline.java
-//COMPILE_OPTIONS -parameters
+//COMPILE_OPTIONS -parameters --add-modules=jdk.incubator.vector
 //RUNTIME_OPTIONS --enable-native-access=ALL-UNNAMED --add-modules=jdk.incubator.vector -XX:MaxDirectMemorySize=16g

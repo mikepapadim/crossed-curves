@@ -21,10 +21,6 @@ import org.jboss.logging.Logger;
 public class Lab {
 
     private static final Logger LOG = Logger.getLogger("Lab");
-    /** Trials at a time: a first answer comes fast, and longer runs keep the GPU busy. */
-    private static final int BATCH = 1024;
-    private static final int LONG = 4096;
-
     private final ExecutorService thread = Executors.newSingleThreadExecutor(r -> Thread.ofPlatform().name("lab").daemon().unstarted(r));
     private volatile String device = "";
     private volatile boolean ready;
@@ -38,16 +34,34 @@ public class Lab {
                 }
                 device = Simulation.onGpu() ? JitnnRuntime.onMetal() ? "GPU (Metal)" : "GPU (CUDA)"
                         : "CPU, " + Runtime.getRuntime().availableProcessors() + " threads" + (Fast.VECTORS ? ", Vector API" : "");
-                Design design = Design.proportional(300, 300, 1, 40, 0.7, 3, 80, 1000, 0.1);
-                Simulation.run(design, 1, 0, BATCH);
-                Simulation.run(design, 1, 0, BATCH, true);
+                warm(0);
                 ready = true;
+                thread.submit(() -> warmOthers(1));
                 LOG.infof("simulating on the %s, ready %d ms after the start", device, Start.millis());
             } catch (Throwable e) {
                 problem = String.valueOf(e.getMessage());
                 LOG.error("The simulation did not start", e);
             }
         });
+    }
+
+    /** Compiles for one smoother, number of trials and size of trial; 0 is what the page shows first. */
+    private static void warm(int number) {
+        int people = (number & 4) == 0 ? 1000 : 200;
+        Design design = Design.proportional(people, people, 1, 40, 0.7, 3, 80, 1000, 0.1);
+        Simulation.run(design, 1, 0, (number & 1) == 0 ? Simulation.SHORT : Simulation.LONG, (number & 2) != 0);
+    }
+
+    /** One after another, each at the end of the queue, so that nobody waits for more than one. */
+    private void warmOthers(int number) {
+        try {
+            warm(number);
+            if (number < 7 && !thread.isShutdown()) {
+                thread.submit(() -> warmOthers(number + 1));
+            }
+        } catch (RuntimeException e) {
+            LOG.debug("Not warmed up", e);
+        }
     }
 
     void stop(@Observes ShutdownEvent event) {
@@ -75,7 +89,7 @@ public class Lab {
             var summary = new Summary(design, interval, gridEnd);
             Simulation.Batch sample = null;
             long nanos = 0;
-            int batches = trials > 2 * BATCH ? LONG : BATCH;
+            int batches = trials > 2 * Simulation.SHORT ? Simulation.LONG : Simulation.SHORT;
             for (int done = 0; done < trials; done += batches) {
                 long start = System.nanoTime();
                 Simulation.Batch batch = Simulation.run(design, seed, first + done, Math.min(batches, trials - done), splines);

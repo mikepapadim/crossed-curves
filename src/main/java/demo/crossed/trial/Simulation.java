@@ -56,6 +56,9 @@ public final class Simulation {
     }
 
     public static final int MARKS = Kernels.MARKS;
+    /** The GPU always simulates so many trials at a time, or so many; what was not asked for is left out. */
+    public static final int SHORT = 1024;
+    public static final int LONG = 4096;
 
     /** Patients between two marks: 25 for 1,000, as in AstraZeneca's tables. */
     public static int riskStep(Design design) {
@@ -90,10 +93,11 @@ public final class Simulation {
 
     static Batch gpu(Design design, int seed, int first, int trials, boolean clean, boolean splines) {
         int people = Math.max(design.control().patients(), design.treated().patients());
-        int most = Math.max(128, Integer.highestOneBit(people - 1) * 2); // few sizes, so few kernels to compile
+        int most = people <= 256 ? 256 : people <= 1024 ? 1024 : Design.MOST; // few sizes, so few kernels to compile
+        int room = trials <= SHORT ? SHORT : Math.max(LONG, trials);
         Tensor run = Tensor.of(new int[] {seed, first, design.control().patients(), design.treated().patients(), clean ? 1 : 0, riskStep(design)}, 6);
         Tensor numbers = Tensor.of(design.numbers(), 2 * Draw.EACH + 2);
-        Tensor[] out = SIMULATE.applyAll(new int[] {trials, most, splines ? 1 : 0}, null, run, numbers);
+        Tensor[] out = SIMULATE.applyAll(new int[] {room, most, splines ? 1 : 0}, null, run, numbers);
         float[] facts = out[0].toFloatArray();
         var end = new float[2 * trials];
         for (int i = 0; i < end.length; i++) {

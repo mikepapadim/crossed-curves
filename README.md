@@ -1,0 +1,80 @@
+# Crossed Curves
+
+The smoothed hazards of your trial cross. Is that real, or does it happen by chance although the treatment effect is the same at all times?
+
+Crossed Curves simulates thousands of trials like yours, smooths the hazards of both arms as the R packages `muhaz` or `bshazard` do, and counts how often they cross. 10,000 trials take a fraction of a second, so the answer moves with the sliders.
+
+![A trial is opened and compared with 10,000 simulated ones; then sliders change the size of a planned trial](media/crossed-curves.gif)
+
+[The same as a film](media/crossed-curves.mp4), at real speed.
+
+It follows [smoothed-hazard-simulation-external](https://github.com/AstraZeneca/smoothed-hazard-simulation-external), the published R code of a study by AstraZeneca. **It is an independent project, not affiliated with or endorsed by AstraZeneca.**
+
+**For research and exploration.** It is not a validated system for regulatory submissions or medical decisions.
+
+## Run it
+
+You need no Java knowledge, and no GPU. With Docker, in a clone of this repository:
+
+```bash
+docker build -t crossed-curves -f Containerfile .
+docker run --rm -p 127.0.0.1:8109:8109 crossed-curves
+```
+
+Or with [JBang](https://www.jbang.dev), which also uses an NVIDIA GPU if there is one: `jbang Demo.java`. Or with JDK 25: `./run.sh`.
+
+Then open http://localhost:8109.
+
+**Your data stay on your computer.** The server listens on localhost only, keeps files in memory while it reads them, and the page loads nothing from elsewhere. The rules for your data still apply; use de-identified data.
+
+## What it answers
+
+- **Check a trial.** Open a CSV file with the columns `time`, `event` (1 or 0) and `arm`. Weibull times with one hazard ratio are fitted to it, and Weibull censoring. Trials with these assumptions are simulated, and you see how many cross at least as strongly as yours. You can change every assumption.
+- **Plan a trial.** Choose patients, hazard ratio, event times and censoring, and see how often the curves will cross by chance.
+- **How far can the curves be trusted?** Most chance crossings come from the end, where few patients are left. With 300 patients per arm and a hazard ratio of 0.7, 41 % of the trials cross to the end of the curves, 18 % while at least 30 patients are at risk, and 11 % while at least 50 are.
+- **Errors of the smoother**, by time and by patients at risk, as in the study.
+
+A result can be saved as CSV, JSON, SVG or PNG. Settings and seed can be saved too, and give the same trials again.
+
+## Use it from R
+
+```r
+library(httr2)
+r <- request("http://localhost:8109/api/simulate") |>
+  req_body_json(list(patients = 300, hazardRatio = 0.7, trials = 10000)) |>
+  req_perform() |> resp_body_json(simplifyVector = TRUE)
+c(r$rate, r$low, r$high)
+```
+
+[examples/from-r.R](examples/from-r.R) also checks a trial and draws the curves. http://localhost:8109/openapi describes every field.
+
+## Can I believe the numbers?
+
+Compare them: [VALIDATION.md](VALIDATION.md) has our numbers beside those of R, the known differences, and how to repeat it all. In short, on the same data the kernel smoother chooses the same bandwidths as `muhaz` in all 36 test data sets, the splines equal `bshazard` to 6 digits, and crossing rates agree within the error of the simulation.
+
+## How fast?
+
+Trials per second, both arms smoothed and compared, hazard ratio 0.7:
+
+| | R 4.1.2, one core | Java, 32 threads | GPU |
+|---|---:|---:|---:|
+| Kernels, 300 per arm | 27 | 14,000 | 71,000 |
+| Kernels, 1,000 per arm | 9 | 8,600 | 25,000 |
+| Splines, 300 per arm | 11 | 37,000 | 30,000 |
+| Splines, 1,000 per arm | 4 | 19,000 | 39,000 |
+
+Intel Core i9-14900 and NVIDIA RTX 3070 (PCIe link at Gen 1), after warming up. R can use more cores too; the study runs its trials one after another. For the splines with few patients, the CPU is faster than the GPU.
+
+## How it works
+
+[Quarkus](https://quarkus.io) serves the page and the REST API. The kernels are plain Java methods, which [TornadoVM](https://github.com/beehive-lab/TornadoVM) compiles for the GPU while the program runs, as operators of [jitNN](https://github.com/beestream-ai/jitNN). Without a GPU, all cores do the work, and the Vector API speeds up the kernel smoother. Every patient has their own random numbers, drawn from seed, trial, arm and number, so a trial does not depend on the device or on the order.
+
+`DEVICE=cpu` turns the GPU off, `PORT` changes the port. `./run.sh` records a Leyden AOT cache the first time and starts faster after that. On a Mac nobody has tried it yet: see [MAC_TESTING.md](MAC_TESTING.md).
+
+## An experiment that is not in the app
+
+Can a neural network learn to smooth better? [Learn.java](src/test/java/demo/crossed/trial/Learn.java) trains one on four million simulated arms with known hazards. On shapes that it never saw, its curves were usually closer to the truth than both classic smoothers. But it did not cross less by chance than the splines (40 % against 32 % of trials with 300 patients), so it does not help with the question here.
+
+## Licence and credit
+
+Apache 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). The question, the design of the study and the crossing rule come from Jack Williams, Thomas Haugli-Stephens, Michael J. Sweeting, Iain R. Timmins and Robert Hettle at AstraZeneca. `muhaz` and `bshazard` are GPL; their source code was neither read nor used here, only their papers, manuals and results.

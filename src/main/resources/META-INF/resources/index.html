@@ -28,6 +28,7 @@
       <label id="control-label" hidden>Control arm <select id="control"></select></label>
       <p class="note">Columns: time, event (1 happened, 0 censored), arm. The file goes only to the server on this computer, which keeps nothing.</p>
     </div>
+    <p class="note" id="example-note" hidden>The example is simulated: 220 patients per arm, with a true hazard ratio of 0.7 at all times.</p>
     <div id="verdict" hidden>
       <p class="headline" id="verdict-text"></p>
       <p id="verdict-more"></p>
@@ -73,7 +74,7 @@
   </div>
   <article data-panel="validation" hidden>
     <h2>Validation against R</h2>
-    <p>Both smoothers were written anew: the kernels from the paper of Müller and Wang (1994) and the manual of <code>muhaz</code>, the splines from the paper of Rebora, Salim and Reilly (2014) and the manual of <code>bshazard</code>. Then they were compared with <code>muhaz</code> 1.2.6.5 and <code>bshazard</code> 1.2 in R 4.1.2, with default settings. The tests in the repository repeat the comparisons.</p>
+    <p>Both smoothers were written anew: the kernels from the paper of Müller and Wang (1994) and the manual of <code>muhaz</code>, the splines from the paper of Rebora, Salim and Reilly (2014) and the manual of <code>bshazard</code>. Then they were compared with <code>muhaz</code> 1.2.6.5 and <code>bshazard</code> 1.2 in R 4.1.2, with default settings. The tests in the repository repeat the comparisons, some with fewer trials.</p>
     <table>
       <thead><tr><th>What</th><th>R</th><th>Here</th></tr></thead>
       <tbody>
@@ -94,6 +95,7 @@
       <li><b>Rounding at time 0.</b> <code>muhaz</code> can end an integral a hair below time 0, by rounding, and then uses the formula of the other edge. For your own data we do the same. Simulated trials end at 0 exactly, so that every device gives the same answer. This changes the crossing rate by 0.1 to 0.3 percentage points.</li>
       <li><b>Rare last digits.</b> In 9 of 600 trials from a mixture of two Weibulls, one of the 51 bandwidths differed, and the hazard by at most 0.004.</li>
       <li><b>Extreme last points.</b> In rare trials the bandwidth of <code>muhaz</code> shrinks to almost 0 at the end of the curve, and the hazard there becomes 100 or more. We return the same values. The mean error for the last patients at risk in the mixture is therefore not a stable number, and is the one row left out above.</li>
+      <li><b>Two measures are ours.</b> The study asks only whether curves cross. How strongly they cross, and the rate by patients at risk, are additions. With 400 patients per arm, 3 of 200 simulated trials with one hazard ratio were called uncommon, and 198 of 200 whose hazards cross a little (Weibull shapes 1 and 1.5).</li>
       <li><b>Splines and very close times.</b> By default <code>bshazard</code> makes an interval between any two times. The shortest one then weighs heavily in the overdispersion, so a change in the last digit of a time can change the curve, in R as well as here. GPU and CPU draw times that differ in the last digit now and then. With 1,000 patients, 3 of 512 trials got another answer for this reason; with 60 and 300, none.</li>
       <li><b>When the splines stop.</b> <code>bshazard</code> ends its search as soon as lambda is more than 10,000 (<code>err = 1e-4</code>), although the curve could still become straighter. We found this by running it, and do the same.</li>
     </ul>

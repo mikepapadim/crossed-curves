@@ -138,7 +138,6 @@ function drawTrusted() {
   hover(p, at => { const a = t.reduce((b, c) => Math.abs(c.atRisk - at) < Math.abs(b.atRisk - at) ? c : b); return {x: a.atRisk, title: `At least ${a.atRisk} at risk`, rows: [['#1f5fae', percent(a.rate, 1), `cross (${percent(a.low, 1)} to ${percent(a.high, 1)})`]]}; });
 }
 function drawErrors() {
-  const one = settings.second > 0 || settings.hazardRatio === 1;
   $('errors-text').textContent = `Mean absolute error of the smoothed hazard of the control arm, over ${result.trials.toLocaleString('en')} trials. The errors in one trial are first averaged within each interval, as in the study.`;
   for (const [id, rows, name] of [['by-risk', result.controlByRisk, 'Patients at risk'], ['by-time', result.controlByTime.filter(e => e.trials >= result.trials / 2), 'Time']]) {
     if (!rows.length) continue;
@@ -167,7 +166,7 @@ function show() {
   if (view === 'errors') return drawErrors();
   drawHazards();
   drawTrusted();
-  const s = settings, ratio = s.second > 0 ? 1 : s.hazardRatio;
+  const s = result.settings, ratio = s.second > 0 ? 1 : s.hazardRatio;
   $('headline').textContent = `The curves cross in ${percent(result.rate, result.trials > 5000 ? 1 : 0)} of the trials`;
   $('sub').textContent = `${ratio >= 1 ? 'A trial counts as crossed when the treated hazard reaches that of control; without a benefit, nearly all do.' : `The true hazard ratio is ${short(ratio)} at all times, so every crossing is chance.`} ${result.trials.toLocaleString('en')} simulated trials, 95 % interval ${percent(result.low, 1)} to ${percent(result.high, 1)}.`;
   $('speed').textContent = `${result.trials.toLocaleString('en')} trials in ${result.seconds < 1 ? Math.round(result.seconds * 1000) + ' ms' : result.seconds.toFixed(1) + ' s'} on the ${result.device}`;
@@ -179,8 +178,8 @@ function verdict() {
   const limits = 'This describes what chance can do under the assumptions below. It does not prove that the hazards are proportional, or that they are not.';
   $('verdict').hidden = false;
   if (!trial.crossed || trial.strength === 0) {
-    $('verdict-text').textContent = 'The smoothed hazards of this trial do not cross.';
-    $('verdict-more').textContent = trial.crossed ? `${trial.arms[1]} has the higher hazard, all the time that enough patients are at risk.` : `${of} ${percent(result.rate)} cross.`;
+    $('verdict-text').textContent = trial.crossed && trial.fit.ratio < 1 ? 'The smoothed hazards of this trial hardly cross.' : 'The smoothed hazards of this trial do not cross.';
+    $('verdict-more').textContent = !trial.crossed ? `${of} ${percent(result.rate)} cross.` : trial.fit.ratio >= 1 ? `${trial.arms[1]} has the higher hazard at all times with enough patients at risk.` : `They only touch or cross where very few patients are left, or the treated arm starts higher for a moment. ${of} ${percent(result.rate)} do that or more.`;
   } else {
     $('verdict-text').textContent = strong >= .2 ? 'A crossing as strong as this one is common, even if the hazard ratio never changes.' : strong >= .05 ? 'A crossing as strong as this one is not unusual, even if the hazard ratio never changes.' : 'A crossing as strong as this one is uncommon if the hazard ratio never changes.';
     $('verdict-more').textContent = `${of} ${percent(strong, 1)} cross at least as strongly. A crossing is strong if the treatment looks clearly better at some times and clearly worse at others, while many patients are at risk. ${limits}`;
@@ -195,19 +194,21 @@ async function post(address, body, type = 'application/json') {
   return value;
 }
 function problem(text) { $('problem').hidden = !text; $('problem').textContent = text || ''; }
+/* One request at a time: while a slider moves, each answer is shown and the newest settings are asked for next. */
+let flying = false, wanted = false;
 async function run(trials) {
-  const mine = ++asked, late = setTimeout(() => $('work').classList.add('busy'), 150);
+  if (flying) { wanted = true; return; }
+  flying = true; wanted = false;
+  const mine = asked, late = setTimeout(() => $('work').classList.add('busy'), 400);
   try {
     const r = await post('/api/simulate', JSON.stringify({...settings, smoother, trials, curves: 60}));
-    if (mine !== asked) return;
-    result = r;
-    problem('');
-    show();
-    if (trials < 10000) timer = setTimeout(() => run(10000), 350); // first fast, then exact
-  } catch (e) { if (mine === asked) problem(e.message); }
-  finally { clearTimeout(late); if (mine === asked) $('work').classList.remove('busy'); }
+    if (mine === asked) { result = r; problem(''); show(); }
+  } catch (e) { if (mine === asked) { problem(e.message); trials = 10000; } }
+  clearTimeout(late); $('work').classList.remove('busy'); flying = false;
+  if (wanted) run(1000);
+  else if (trials < 10000) timer = setTimeout(() => run(10000), 350); // first fast, then exact
 }
-function change() { clearTimeout(timer); writeR(); timer = setTimeout(() => run(1000), 30); }
+function change() { clearTimeout(timer); writeR(); run(1000); }
 
 function sliders() {
   $('sliders').replaceChildren(...FIELDS.filter(([k]) => !(settings.second > 0 && (k === 'hazardRatio' || k === 'shape' || k === 'scale')) && !(view === 'errors' && k === 'hazardRatio')).map(([key, name, low, high, step]) => {
@@ -229,7 +230,7 @@ function open(name) {
   $('stops').textContent = smoother === 'muhaz' ? 'This smoother itself stops at 10.' : 'This smoother goes on to the last patient.';
   $('settings-note').textContent = name === 'trial' ? '' : settings.second > 0 ? 'Half of the patients have Weibull times of shape 1.6 and scale 40, half of shape 3.5 and scale 20, in both arms.' : 'Weibull times. Shape 1 is a constant hazard, 1 / scale. The starting values are those of the study.';
   single = -1; press();
-  if (['design', 'errors'].includes(name) || name === 'trial' && trial) { sliders(); result = null; change(); }
+  if (['design', 'errors'].includes(name) || name === 'trial' && trial) { sliders(); result = null; asked++; $('work').classList.add('busy'); change(); }
 }
 function press() { $('one').setAttribute('aria-pressed', single >= 0); $('next').hidden = single < 0; }
 
@@ -302,8 +303,8 @@ $('preset').onchange = () => { planned = {...STUDY, ...PRESETS[$('preset').value
 $('smoother').onchange = () => { smoother = $('smoother').value; if (view === 'trial' && trial) check(trialText, trial.arms[0]); else { writeR(); open(view); } };
 $('one').onclick = () => { single = single < 0 ? 0 : -1; press(); show(); };
 $('next').onclick = () => { single++; show(); };
-$('file').onchange = async e => { const f = e.target.files[0]; if (f) check(await f.text()); e.target.value = ''; };
-$('example').onclick = async () => check(await (await fetch('/api/example')).text());
+$('file').onchange = async e => { const f = e.target.files[0]; $('example-note').hidden = true; if (f) check(await f.text()); e.target.value = ''; };
+$('example').onclick = async () => { await check(await (await fetch('/api/example')).text()); $('example-note').hidden = false; };
 $('control').onchange = () => check(trialText, $('control').value);
 $('save').onclick = () => save('settings.json', JSON.stringify({...settings, smoother}, null, 1), 'application/json');
 $('open').onchange = async e => {

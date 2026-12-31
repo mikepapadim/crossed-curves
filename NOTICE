@@ -11,3 +11,7 @@ All code here was written anew, in Java.
 The smoother is written after H.G. Mueller and J.L. Wang, Hazard Rate Estimation Under Random Censoring
 with Varying Kernels and Bandwidths, Biometrics 50, 61-76, 1994, and the manual of the R package muhaz.
 No source code of muhaz (GPL) was used or read; its results on test data were compared with ours.
+
+The second smoother is written after P. Rebora, A. Salim and M. Reilly, bshazard: A Flexible Tool for Nonparametric
+Smoothing of the Hazard Function, The R Journal 6/2, 114-122, 2014, and the manual of the R package bshazard.
+No source code of bshazard (GPL) was used or read; its results on test data were compared with ours.
