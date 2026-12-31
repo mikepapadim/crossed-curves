@@ -167,7 +167,7 @@ final class Kernels {
                 float first = 0;
                 for (int node = 0; node < Smoother.NODES; node++) {
                     float y = node == Smoother.NODES - 1 ? to : from + node * step;
-                    float v = x - width * y;
+                    float v = run.get(4) == 1 ? TornadoMath.max(0f, x - width * y) : x - width * y; // see Fast.clean
                     float z = sign * y;
                     float k = c * (z + 1) * (a * z + b);
                     float part = (node == 0 || node == Smoother.NODES - 1 ? 0.5f : 1f) * step * k * hazard(event, weight, table, base, most, end, events, within, v, pilot);

@@ -28,6 +28,8 @@ public final class Fast {
     public static final boolean VECTORS = LANES > 1 && !graal();
 
     private final boolean vectors;
+    /** For comparisons with the GPU: ends every integral at time 0 exactly, where muhaz can end a hair below it by rounding. */
+    boolean clean;
     private final int most;
     private final long[] order;
     private final double[] time;
@@ -231,7 +233,7 @@ public final class Fast {
         double first = 0;
         for (int j = 0; j < Smoother.NODES; j++) {
             double at = j == Smoother.NODES - 1 ? to : from + j * step;
-            double v = x - width * at;
+            double v = clean ? Math.max(0, x - width * at) : x - width * at;
             double z = sign * at;
             double k = c * (z + 1) * (a * z + b);
             double part = share[j] * k * at(v, pilot);
@@ -270,7 +272,7 @@ public final class Fast {
         for (int j = 0; j < Smoother.NODES; j += LANES) {
             DoubleVector.fromArray(D, number, j).mul(step).add(from).mul(-width).add(x).intoArray(nodes, j);
         }
-        nodes[Smoother.NODES - 1] = x - width * to; // its sign matters
+        nodes[Smoother.NODES - 1] = clean ? Math.max(0, x - width * to) : x - width * to; // its sign matters
         double latest = end - pilot;
         for (int j = 0; j < Smoother.NODES; j++) {
             double v = nodes[j];

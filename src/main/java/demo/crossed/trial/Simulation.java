@@ -36,13 +36,13 @@ public final class Simulation {
     }
 
     public static Batch run(Design design, int seed, int first, int trials) {
-        return onGpu() ? gpu(design, seed, first, trials) : cpu(design, seed, first, trials);
+        return onGpu() ? gpu(design, seed, first, trials, false) : cpu(design, seed, first, trials, false);
     }
 
-    static Batch gpu(Design design, int seed, int first, int trials) {
+    static Batch gpu(Design design, int seed, int first, int trials, boolean clean) {
         int people = Math.max(design.control().patients(), design.treated().patients());
         int most = Math.max(128, Integer.highestOneBit(people - 1) * 2); // few sizes, so few kernels to compile
-        Tensor run = Tensor.of(new int[] {seed, first, design.control().patients(), design.treated().patients()}, 4);
+        Tensor run = Tensor.of(new int[] {seed, first, design.control().patients(), design.treated().patients(), clean ? 1 : 0}, 5);
         Tensor numbers = Tensor.of(design.numbers(), 2 * Draw.EACH + 2);
         Tensor[] out = SIMULATE.applyAll(new int[] {trials, most}, null, run, numbers);
         float[] facts = out[0].toFloatArray();
@@ -53,13 +53,14 @@ public final class Simulation {
         return new Batch(first, trials, end, out[1].toFloatArray(), out[2].toFloatArray());
     }
 
-    static Batch cpu(Design design, int seed, int first, int trials) {
+    static Batch cpu(Design design, int seed, int first, int trials, boolean clean) {
         FloatArray numbers = FloatArray.fromArray(design.numbers());
         var end = new float[2 * trials];
         var curves = new float[2 * trials * Smoother.POINTS];
         var above = new float[trials];
         IntStream.range(0, trials).parallel().forEach(i -> {
             Room room = ROOM.get();
+            room.fast.clean = clean;
             var pair = new Smoother.Curve[2];
             for (int arm = 0; arm < 2; arm++) {
                 pair[arm] = room.smooth(design, numbers, seed, first + i, arm);
