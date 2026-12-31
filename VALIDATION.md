@@ -14,7 +14,7 @@ Compared with R 4.1.2, `muhaz` 1.2.6.5, `bshazard` 1.2 and `survival`, all with 
 | Splines: the same, 1,000 per arm | 25.5 % of 4,000 | 25.2 % of 20,480 | 3.5 standard errors |
 | Mean errors by time and patients at risk, constant hazard and mixture | 112 rows | 111 agree | 4.5 standard errors |
 | Weibull fit with one hazard ratio, 50 trials (`survreg`) | | equal | |
-| Kernels on GPU and CPU, 6,144 trials | | same answer in all | |
+| Kernels on GPU and CPU, 6,144 trials | | same answer in all; in another run of 10,000, 4,325 and 4,324 cross | |
 
 ## Known differences
 
