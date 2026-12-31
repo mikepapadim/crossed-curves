@@ -11,12 +11,16 @@ public record Crossing(boolean crossed, double share) {
     static final double STEP = 0.1;
 
     public static Crossing of(Smoother.Curve control, Smoother.Curve treated) {
+        return of(control, treated, STEP);
+    }
+
+    public static Crossing of(Smoother.Curve control, Smoother.Curve treated, double step) {
         double shared = Math.min(control.end(), treated.end());
         int times = 0;
         int above = 0;
-        for (int i = 0; i * STEP <= shared; i++) {
+        for (int i = 0; i * step <= shared; i++) {
             times++;
-            above += at(control, i * STEP) <= at(treated, i * STEP) ? 1 : 0;
+            above += at(control, i * step) <= at(treated, i * step) ? 1 : 0;
         }
         return new Crossing(above > 0, (double) above / times);
     }
