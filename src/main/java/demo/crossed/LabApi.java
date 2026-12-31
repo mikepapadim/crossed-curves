@@ -11,6 +11,7 @@ import demo.crossed.trial.Design;
 import demo.crossed.trial.Fit;
 import demo.crossed.trial.Simulation;
 import demo.crossed.trial.Smoother;
+import demo.crossed.trial.Spline;
 import demo.crossed.trial.Summary;
 import demo.crossed.trial.Trial;
 import io.quarkus.runtime.Quarkus;
@@ -45,11 +46,12 @@ public class LabApi {
      * @param first number of the first trial: with the same seed, trials 1000 to 1999 follow trials 0 to 999
      * @param interval of time for the table of errors
      * @param curves how many trials to return with their curves, at most 200
+     * @param smoother muhaz (if left out) or bshazard: whose method to follow
      * @param observedShare of a real trial: counts the simulated trials that cross at least as much
      */
     public record Request(Integer patients, Integer treatedPatients, Double shape, Double scale, Double hazardRatio, Double second, Double shape2, Double scale2,
             Double treatedShape, Double treatedScale, Double censoringShape, Double censoringScale, Double followUp, Double step,
-            Integer seed, Integer first, Integer trials, Double interval, Double until, Integer curves, Double observedShare) {
+            Integer seed, Integer first, Integer trials, Double interval, Double until, Integer curves, Double observedShare, String smoother) {
 
         Design design() {
             int n = or(patients, 1000);
@@ -72,6 +74,14 @@ public class LabApi {
                 return new Design(Design.Arm.weibull(n, k, s), Design.Arm.weibull(m, or(treatedShape, k), or(treatedScale, s)), lostShape, lostScale, end, each);
             }
             return Design.proportional(n, m, k, s, ratio, lostShape, lostScale, end, each);
+        }
+
+        boolean splines() {
+            return switch (smoother == null ? "muhaz" : smoother) {
+                case "muhaz" -> false;
+                case "bshazard" -> true;
+                default -> throw new IllegalArgumentException("The smoother must be muhaz or bshazard");
+            };
         }
 
         static double or(Double value, double other) {
@@ -129,7 +139,7 @@ public class LabApi {
     @Path("/simulate")
     @Operation(summary = "Simulate trials and count how often the smoothed hazards cross", description = "The same settings and seed give the same trials.")
     public Result simulate(Request request) {
-        Request r = request == null ? new Request(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null) : request;
+        Request r = request == null ? new Request(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null) : request;
         Design design = r.design();
         int trials = Request.or(r.trials, 1000);
         int first = Request.or(r.first, 0);
@@ -141,7 +151,7 @@ public class LabApi {
         if (!(until > 0) || !(interval > 0)) {
             throw new IllegalArgumentException("The interval and the end of the axis must be more than 0");
         }
-        Lab.Outcome outcome = lab.simulate(design, Request.or(r.seed, 1), first, trials, interval, until, Request.or(r.observedShare, -1));
+        Lab.Outcome outcome = lab.simulate(design, Request.or(r.seed, 1), first, trials, interval, until, Request.or(r.observedShare, -1), r.splines());
         Summary summary = outcome.summary();
         double[] range = Summary.interval(summary.crossed(), trials);
         var pairs = new ArrayList<Pair>();
@@ -161,10 +171,11 @@ public class LabApi {
     @Path("/trial")
     @Consumes({MediaType.TEXT_PLAIN, "text/csv"})
     @Operation(summary = "Smooth the hazards of a real trial and fit proportional hazards to it", description = "A table with the columns time, event (1 or 0) and arm. Nothing is stored. The settings in the answer can be sent to /api/simulate.")
-    public Read trial(String table, @QueryParam("control") String control) {
+    public Read trial(String table, @QueryParam("control") String control, @QueryParam("smoother") String smoother) {
         Trial trial = Trial.read(table, control);
-        Smoother.Curve a = Smoother.smooth(trial.time()[0], trial.event()[0]);
-        Smoother.Curve b = Smoother.smooth(trial.time()[1], trial.event()[1]);
+        boolean splines = "bshazard".equals(smoother);
+        Smoother.Curve a = splines ? Spline.smooth(trial.time()[0], trial.event()[0]) : Smoother.smooth(trial.time()[0], trial.event()[0]);
+        Smoother.Curve b = splines ? Spline.smooth(trial.time()[1], trial.event()[1]) : Smoother.smooth(trial.time()[1], trial.event()[1]);
         Fit fit = Fit.of(trial.time(), trial.event());
         Design design = trial.proportional(fit);
         Crossing crossing = Crossing.of(a, b, design.step());
@@ -179,7 +190,7 @@ public class LabApi {
         }
         double until = 1.05 * Math.max(a.end(), b.end());
         var settings = new Request(design.control().patients(), design.treated().patients(), fit.shape(), fit.scale(), fit.ratio(), null, null, null, null, null, design.censoringShape(), design.censoringScale(),
-                design.followUp(), design.step(), 1, 0, 1000, until / 20, until, 0, crossing.share());
+                design.followUp(), design.step(), 1, 0, 1000, until / 20, until, 0, crossing.share(), splines ? "bshazard" : "muhaz");
         return new Read(trial.arms(), new int[] {trial.time()[0].length, trial.time()[1].length}, new int[] {java.util.Arrays.stream(trial.event()[0]).sum(), java.util.Arrays.stream(trial.event()[1]).sum()},
                 new double[] {a.end(), b.end()}, new double[][] {a.hazard(), b.hazard()}, crossing.crossed(), crossing.share(), crossing.crossed() ? crossing.first() : null, times, atRisk, fit, settings);
     }
@@ -189,11 +200,11 @@ public class LabApi {
     @Path("/code")
     @Operation(hidden = true)
     public Map<String, String> code() throws IOException {
-        return Map.of("draw", source("draw"), "hazard", source("hazard"), "cross", source("cross"));
+        return Map.of("draw", source("draw"), "hazard", source("hazard"), "cross", source("cross"), "spline", source("spline"));
     }
 
     private static String source(String part) throws IOException {
-        try (var in = LabApi.class.getResourceAsStream("/code/Kernels.java")) {
+        try (var in = LabApi.class.getResourceAsStream(part.equals("spline") ? "/code/Spline.java" : "/code/Kernels.java")) {
             String source = new String(in.readAllBytes(), StandardCharsets.UTF_8);
             source = source.substring(source.indexOf('\n', source.indexOf("// tag::" + part)) + 1, source.indexOf("// end::" + part));
             return source.stripTrailing().stripIndent();

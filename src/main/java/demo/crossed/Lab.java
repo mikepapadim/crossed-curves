@@ -21,8 +21,9 @@ import org.jboss.logging.Logger;
 public class Lab {
 
     private static final Logger LOG = Logger.getLogger("Lab");
-    /** Trials at a time: enough to keep the GPU busy, few enough that a slider feels light. */
+    /** Trials at a time: a first answer comes fast, and longer runs keep the GPU busy. */
     private static final int BATCH = 1024;
+    private static final int LONG = 4096;
 
     private final ExecutorService thread = Executors.newSingleThreadExecutor(r -> Thread.ofPlatform().name("lab").daemon().unstarted(r));
     private volatile String device = "";
@@ -39,6 +40,7 @@ public class Lab {
                         : "CPU, " + Runtime.getRuntime().availableProcessors() + " threads" + (Fast.VECTORS ? ", Vector API" : "");
                 Design design = Design.proportional(300, 300, 1, 40, 0.7, 3, 80, 1000, 0.1);
                 Simulation.run(design, 1, 0, BATCH);
+                Simulation.run(design, 1, 0, BATCH, true);
                 ready = true;
                 LOG.infof("simulating on the %s, ready %d ms after the start", device, Start.millis());
             } catch (Throwable e) {
@@ -68,14 +70,15 @@ public class Lab {
     public record Outcome(Summary summary, Simulation.Batch sample, double seconds) {
     }
 
-    public Outcome simulate(Design design, int seed, int first, int trials, double interval, double gridEnd, double observed) {
+    public Outcome simulate(Design design, int seed, int first, int trials, double interval, double gridEnd, double observed, boolean splines) {
         return on(() -> {
             var summary = new Summary(design, interval, gridEnd);
             Simulation.Batch sample = null;
             long nanos = 0;
-            for (int done = 0; done < trials; done += BATCH) {
+            int batches = trials > 2 * BATCH ? LONG : BATCH;
+            for (int done = 0; done < trials; done += batches) {
                 long start = System.nanoTime();
-                Simulation.Batch batch = Simulation.run(design, seed, first + done, Math.min(BATCH, trials - done));
+                Simulation.Batch batch = Simulation.run(design, seed, first + done, Math.min(batches, trials - done), splines);
                 nanos += System.nanoTime() - start;
                 summary.add(batch, observed);
                 sample = sample == null ? batch : sample;

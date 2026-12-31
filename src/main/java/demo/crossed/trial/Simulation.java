@@ -22,8 +22,9 @@ public final class Simulation {
      * @param curves {@link Smoother#POINTS} values for control and as many for treated, of each trial
      * @param above for each trial, the share of the times at which the treated arm is at or above the control arm, and the first of these times or -1
      * @param marks for each arm of each trial, {@link #MARKS} times: when 1, 2, ... times {@link #riskStep} patients were still at risk; -1 if there never were so many
+     * @param fewest patients at risk where the curves end
      */
-    public record Batch(int first, int trials, float[] end, float[] curves, float[] above, float[] marks) {
+    public record Batch(int first, int trials, float[] end, float[] curves, float[] above, float[] marks, int fewest) {
         public boolean crossed(int i) {
             return above[2 * i] > 0;
         }
@@ -58,21 +59,30 @@ public final class Simulation {
     }
 
     public static Batch run(Design design, int seed, int first, int trials) {
-        return onGpu() ? gpu(design, seed, first, trials, true) : cpu(design, seed, first, trials, true);
+        return run(design, seed, first, trials, false);
+    }
+
+    /** @param splines smooth as bshazard, not as muhaz */
+    public static Batch run(Design design, int seed, int first, int trials, boolean splines) {
+        return onGpu() ? gpu(design, seed, first, trials, true, splines) : splines ? cpuSplines(design, seed, first, trials) : cpu(design, seed, first, trials, true);
     }
 
     static Batch gpu(Design design, int seed, int first, int trials, boolean clean) {
+        return gpu(design, seed, first, trials, clean, false);
+    }
+
+    static Batch gpu(Design design, int seed, int first, int trials, boolean clean, boolean splines) {
         int people = Math.max(design.control().patients(), design.treated().patients());
         int most = Math.max(128, Integer.highestOneBit(people - 1) * 2); // few sizes, so few kernels to compile
         Tensor run = Tensor.of(new int[] {seed, first, design.control().patients(), design.treated().patients(), clean ? 1 : 0, riskStep(design)}, 6);
         Tensor numbers = Tensor.of(design.numbers(), 2 * Draw.EACH + 2);
-        Tensor[] out = SIMULATE.applyAll(new int[] {trials, most}, null, run, numbers);
+        Tensor[] out = SIMULATE.applyAll(new int[] {trials, most, splines ? 1 : 0}, null, run, numbers);
         float[] facts = out[0].toFloatArray();
         var end = new float[2 * trials];
         for (int i = 0; i < end.length; i++) {
             end[i] = facts[i * Kernels.FACTS];
         }
-        return new Batch(first, trials, end, out[1].toFloatArray(), out[2].toFloatArray(), out[3].toFloatArray());
+        return new Batch(first, trials, end, out[1].toFloatArray(), out[2].toFloatArray(), out[3].toFloatArray(), splines ? 1 : Smoother.LEFT);
     }
 
     static Batch cpu(Design design, int seed, int first, int trials, boolean clean) {
@@ -100,8 +110,62 @@ public final class Simulation {
             above[2 * i] = (float) crossing.share();
             above[2 * i + 1] = (float) crossing.first();
         });
-        return new Batch(first, trials, end, curves, above, marks);
+        return new Batch(first, trials, end, curves, above, marks, Smoother.LEFT);
     }
+
+    /** With the code of the GPU: each thread runs it for one arm after another. */
+    static Batch cpuSplines(Design design, int seed, int first, int trials) {
+        FloatArray numbers = FloatArray.fromArray(design.numbers());
+        var end = new float[2 * trials];
+        var curves = new float[2 * trials * Smoother.POINTS];
+        var above = new float[2 * trials];
+        var marks = new float[2 * trials * MARKS];
+        int riskStep = riskStep(design);
+        IntStream.range(0, trials).parallel().forEach(i -> {
+            SplineRoom room = SPLINE_ROOM.get();
+            var pair = new Smoother.Curve[2];
+            for (int arm = 0; arm < 2; arm++) {
+                int row = 2 * i + arm;
+                int people = (arm == 0 ? design.control() : design.treated()).patients();
+                for (int k = 0; k < people; k++) {
+                    float t = Draw.time(seed, first + i, arm, k, numbers);
+                    room.keys[k] = (long) Float.floatToRawIntBits(Math.abs(t)) << 1 | (t > 0 ? 0 : 1);
+                }
+                java.util.Arrays.sort(room.keys, 0, people);
+                for (int k = 0; k < people; k++) {
+                    float t = Float.intBitsToFloat((int) (room.keys[k] >> 1));
+                    room.times.set(k, (room.keys[k] & 1) == 0 ? t : -t);
+                }
+                Spline.intervals(room.times, room.events, room.spent, 0, people);
+                Spline.fit(room.times, room.events, room.spent, 0, people, room.curve, 0);
+                end[row] = Math.abs(room.times.get(people - 1));
+                var hazard = new double[Smoother.POINTS];
+                for (int k = 0; k < hazard.length; k++) {
+                    curves[row * Smoother.POINTS + k] = room.curve.get(k);
+                    hazard[k] = room.curve.get(k);
+                }
+                for (int k = 0; k < MARKS; k++) {
+                    int risk = (k + 1) * riskStep;
+                    marks[row * MARKS + k] = risk <= people ? Math.abs(room.times.get(people - risk)) : -1;
+                }
+                pair[arm] = new Smoother.Curve(end[row], hazard, null, null);
+            }
+            Crossing crossing = Crossing.of(pair[0], pair[1], design.step());
+            above[2 * i] = (float) crossing.share();
+            above[2 * i + 1] = (float) crossing.first();
+        });
+        return new Batch(first, trials, end, curves, above, marks, 1);
+    }
+
+    private static final class SplineRoom {
+        final long[] keys = new long[Design.MOST];
+        final FloatArray times = new FloatArray(Design.MOST);
+        final FloatArray events = new FloatArray(Design.MOST);
+        final FloatArray spent = new FloatArray(Design.MOST);
+        final FloatArray curve = new FloatArray(Smoother.POINTS);
+    }
+
+    private static final ThreadLocal<SplineRoom> SPLINE_ROOM = ThreadLocal.withInitial(SplineRoom::new);
 
     private static final ThreadLocal<Room> ROOM = ThreadLocal.withInitial(Room::new);
 
@@ -146,8 +210,12 @@ public final class Simulation {
                 e.task(Emitter.grid1D(arms * most), (graph, id) -> graph.task(id, Kernels::draw, e.context(), run, design, times, most, arms * most));
                 e.task(Emitter.grid1D(arms), (graph, id) -> graph.task(id, Kernels::sort, e.context(), times, other, most, arms));
                 e.task(Emitter.grid1D(arms), (graph, id) -> graph.task(id, Kernels::prepare, e.context(), run, times, other, weight, table, facts, marks, most, arms));
-                e.task(Emitter.grid1D(arms * Smoother.CHOICES), (graph, id) -> graph.task(id, Kernels::choose, e.context(), run, other, weight, table, facts, chosen, most, arms * Smoother.CHOICES));
-                e.task(Emitter.grid1D(arms * Smoother.POINTS), (graph, id) -> graph.task(id, Kernels::curve, e.context(), other, weight, table, facts, chosen, curves, most, arms * Smoother.POINTS));
+                if (n.iattr[2] == 1) {
+                    e.task(Emitter.grid1D(arms), (graph, id) -> graph.task(id, Spline::kernel, e.context(), run, times, other, weight, facts, curves, most, arms));
+                } else {
+                    e.task(Emitter.grid1D(arms * Smoother.CHOICES), (graph, id) -> graph.task(id, Kernels::choose, e.context(), run, other, weight, table, facts, chosen, most, arms * Smoother.CHOICES));
+                    e.task(Emitter.grid1D(arms * Smoother.POINTS), (graph, id) -> graph.task(id, Kernels::curve, e.context(), other, weight, table, facts, chosen, curves, most, arms * Smoother.POINTS));
+                }
                 e.task(Emitter.grid1D(trials), (graph, id) -> graph.task(id, Kernels::cross, e.context(), design, facts, curves, above, trials));
             }).build();
 }

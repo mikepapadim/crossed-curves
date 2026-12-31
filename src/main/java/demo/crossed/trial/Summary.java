@@ -33,6 +33,7 @@ public final class Summary {
     private final double[][][] byRisk = new double[2][Simulation.MARKS][3];
     private final int[] trusted = new int[Simulation.MARKS + 1];
     private int trials;
+    private int least = Smoother.LEFT;
     private int crossed;
     private int atLeast;
     private float[] shares = new float[0];
@@ -49,6 +50,7 @@ public final class Summary {
 
     /** @param observed the share of a real trial, to count those that cross as much; or less than 0 */
     public void add(Simulation.Batch batch, double observed) {
+        least = batch.fewest();
         shares = Arrays.copyOf(shares, trials + batch.trials());
         for (int i = 0; i < batch.trials(); i++) {
             crossed += batch.crossed(i) ? 1 : 0;
@@ -148,8 +150,8 @@ public final class Summary {
         var list = new ArrayList<Trusted>();
         int fewest = Math.min(design.control().patients(), design.treated().patients());
         for (int k = 0; k <= Simulation.MARKS; k++) {
-            int atRisk = k == 0 ? Smoother.LEFT : k * riskStep;
-            if (k == 0 || atRisk > Smoother.LEFT && atRisk <= fewest) {
+            int atRisk = k == 0 ? least : k * riskStep;
+            if (k == 0 || atRisk > least && atRisk <= fewest) {
                 double[] range = interval(trusted[k], trials);
                 list.add(new Trusted(atRisk, (double) trusted[k] / trials, range[0], range[1]));
             }

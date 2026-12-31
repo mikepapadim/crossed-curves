@@ -95,7 +95,7 @@
                 <targetPath>code</targetPath>
                 <includes>
                     <include>Kernels.java</include>
-                    <include>Crossing.java</include>
+                    <include>Spline.java</include>
                 </includes>
             </resource>
         </resources>

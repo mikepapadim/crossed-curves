@@ -37,6 +37,7 @@
     <aside>
       <h2 id="settings-title">Assumptions</h2>
       <label class="wide" data-panel="design errors">Start from <select id="preset"></select></label>
+      <label class="wide">Smoother <select id="smoother"><option value="muhaz">Kernel, as muhaz</option><option value="bshazard">Splines, as bshazard</option></select></label>
       <div id="sliders"></div>
       <p class="note" id="settings-note"></p>
       <div class="row tools">
@@ -56,7 +57,7 @@
       </figure>
       <figure>
         <figcaption><h3>How far can the curves be trusted?</h3></figcaption>
-        <p class="note">Share of trials whose curves cross while at least this many patients are at risk in both arms. The smoother itself stops at 10.</p>
+        <p class="note">Share of trials whose curves cross while at least this many patients are at risk in both arms. <span id="stops"></span></p>
         <svg id="trusted" role="img" aria-label="Crossing rate by the smallest number at risk"></svg>
       </figure>
       <div class="row tools"><button data-export="csv">Results as CSV</button><button data-export="json">Results as JSON</button><button data-export="svg">Chart as SVG</button><button data-export="png">Chart as PNG</button><span class="note" id="speed"></span></div>
@@ -72,7 +73,7 @@
   </div>
   <article data-panel="validation" hidden>
     <h2>Validation against R</h2>
-    <p>The smoother was written anew from the paper of Müller and Wang (1994) and the manual of <code>muhaz</code>, and then compared with <code>muhaz</code> 1.2.6.5 in R 4.1.2 with its default settings. The tests in the repository repeat every comparison.</p>
+    <p>Both smoothers were written anew: the kernels from the paper of Müller and Wang (1994) and the manual of <code>muhaz</code>, the splines from the paper of Rebora, Salim and Reilly (2014) and the manual of <code>bshazard</code>. Then they were compared with <code>muhaz</code> 1.2.6.5 and <code>bshazard</code> 1.2 in R 4.1.2, with default settings. The tests in the repository repeat the comparisons.</p>
     <table>
       <thead><tr><th>What</th><th>R</th><th>Here</th></tr></thead>
       <tbody>
@@ -80,9 +81,12 @@
         <tr><td>Do the curves cross? 400 trials, 300 patients per arm, the same data</td><td>146 cross</td><td>the same 146</td></tr>
         <tr><td>Crossing rate, hazard ratio 0.7, 300 per arm</td><td>40.6 % of 4,000</td><td>40.5 % of 60,000</td></tr>
         <tr><td>Crossing rate, hazard ratio 0.7, 1,000 per arm</td><td>41.6 % of 4,000</td><td>42.3 % of 60,000</td></tr>
+        <tr><td>Splines: hazards at all times of the 36 data sets</td><td><code>bshazard</code></td><td>equal to 6 digits</td></tr>
+        <tr><td>Splines: crossing rate, 300 per arm</td><td>31.4 % of 4,000</td><td>30.2 % of 20,480</td></tr>
+        <tr><td>Splines: crossing rate, 1,000 per arm</td><td>25.5 % of 4,000</td><td>25.2 % of 20,480</td></tr>
         <tr><td>Tables of mean errors by time and number at risk</td><td>112 rows</td><td>111 within sampling error</td></tr>
         <tr><td>Weibull fit with proportional hazards, 50 trials (<code>survreg</code>)</td><td>shape, scale, ratio</td><td>equal to 5 digits</td></tr>
-        <tr><td>GPU against CPU, 6,144 trials</td><td></td><td>the same answer in every trial</td></tr>
+        <tr><td>Kernels: GPU against CPU, 6,144 trials</td><td></td><td>the same answer in every trial</td></tr>
       </tbody>
     </table>
     <h3>Known differences</h3>
@@ -90,7 +94,8 @@
       <li><b>Rounding at time 0.</b> <code>muhaz</code> can end an integral a hair below time 0, by rounding, and then uses the formula of the other edge. For your own data we do the same. Simulated trials end at 0 exactly, so that every device gives the same answer. This changes the crossing rate by 0.1 to 0.3 percentage points.</li>
       <li><b>Rare last digits.</b> In 9 of 600 trials from a mixture of two Weibulls, one of the 51 bandwidths differed, and the hazard by at most 0.004.</li>
       <li><b>Extreme last points.</b> In rare trials the bandwidth of <code>muhaz</code> shrinks to almost 0 at the end of the curve, and the hazard there becomes 100 or more. We return the same values. The mean error for the last patients at risk in the mixture is therefore not a stable number, and is the one row left out above.</li>
-      <li><b>One smoother only.</b> The study of AstraZeneca also uses <code>bshazard</code>, which is not here. In our runs of R, its curves crossed in 31.4 % (300 per arm) and 25.5 % (1,000 per arm) of the trials.</li>
+      <li><b>Splines and very close times.</b> By default <code>bshazard</code> makes an interval between any two times. The shortest one then weighs heavily in the overdispersion, so a change in the last digit of a time can change the curve, in R as well as here. GPU and CPU draw times that differ in the last digit now and then. With 1,000 patients, 3 of 512 trials got another answer for this reason; with 60 and 300, none.</li>
+      <li><b>When the splines stop.</b> <code>bshazard</code> ends its search as soon as lambda is more than 10,000 (<code>err = 1e-4</code>), although the curve could still become straighter. We found this by running it, and do the same.</li>
     </ul>
     <h3>What it is not</h3>
     <p>A tool to explore and plan, not a validated system for submissions or medical decisions. An independent project, based on the <a href="https://github.com/AstraZeneca/smoothed-hazard-simulation-external">published code</a> of AstraZeneca, and neither made nor endorsed by AstraZeneca.</p>
