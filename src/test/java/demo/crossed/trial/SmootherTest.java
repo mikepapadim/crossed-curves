@@ -95,4 +95,25 @@ class SmootherTest {
         System.out.printf("%d trials: %d with the same answer; crossed %d here, %d in R%n", trials, counts[0], counts[1], counts[2]);
         assertTrue(counts[0] == trials);
     }
+
+    @Test
+    void fastVersionsGiveTheSame() throws IOException {
+        for (boolean vectors : new boolean[] {false, true}) {
+            var fast = new Fast(2000, vectors);
+            int number = 0;
+            for (JsonNode set : sets()) {
+                double[] t = doubles(set.get("t"));
+                int[] d = ints(set.get("d"));
+                Smoother.Curve plain = Smoother.smooth(t, d);
+                fast.smooth(t, d, t.length);
+                for (int i = 0; i < Smoother.CHOICES; i++) {
+                    assertTrue(plain.bandwidth()[i] == fast.bandwidth[i], "vectors " + vectors + ", set " + number + ", bandwidth " + i + ": " + plain.bandwidth()[i] + ", " + fast.bandwidth[i]);
+                }
+                for (int i = 0; i < Smoother.POINTS; i++) {
+                    assertTrue(Math.abs(plain.hazard()[i] - fast.hazard[i]) < 1e-9 * (1 + plain.hazard()[i]), "vectors " + vectors + ", set " + number + ", point " + i);
+                }
+                number++;
+            }
+        }
+    }
 }

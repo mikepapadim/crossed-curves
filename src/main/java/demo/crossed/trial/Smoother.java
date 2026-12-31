@@ -47,7 +47,7 @@ public final class Smoother {
         }
     }
 
-    private static final double NOTHING = 1e-13;
+    static final double NOTHING = 1e-13;
 
     private Smoother() {
     }
