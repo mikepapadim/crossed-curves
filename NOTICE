@@ -1,0 +1,13 @@
+Crossed Curves
+Copyright 2026 Michail Papadimitriou
+
+An independent project, not affiliated with or endorsed by AstraZeneca.
+
+The study design, its parameters and the rule for crossing hazards follow
+https://github.com/AstraZeneca/smoothed-hazard-simulation-external (Apache License 2.0)
+by Jack Williams, Thomas Haugli-Stephens, Michael J. Sweeting, Iain R. Timmins and Robert Hettle.
+All code here was written anew, in Java.
+
+The smoother is written after H.G. Mueller and J.L. Wang, Hazard Rate Estimation Under Random Censoring
+with Varying Kernels and Bandwidths, Biometrics 50, 61-76, 1994, and the manual of the R package muhaz.
+No source code of muhaz (GPL) was used or read; its results on test data were compared with ours.
