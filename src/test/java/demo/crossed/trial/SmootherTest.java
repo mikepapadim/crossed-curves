@@ -70,8 +70,10 @@ class SmootherTest {
         assertTrue(differ == 0 && within == points);
     }
 
-    @Test
-    void crossesWhereMuhazCrosses() throws IOException {
+    record Pairs(double[][][] time, int[][][] event, boolean[] crossed) {
+    }
+
+    static Pairs pairs() throws IOException {
         int trials = 400;
         int people = 300;
         var time = new double[trials][2][people];
@@ -88,6 +90,16 @@ class SmootherTest {
                 crossed[trial] = row[4].equals("1");
             }
         }
+        return new Pairs(time, event, crossed);
+    }
+
+    @Test
+    void crossesWhereMuhazCrosses() throws IOException {
+        Pairs pairs = pairs();
+        double[][][] time = pairs.time();
+        int[][][] event = pairs.event();
+        boolean[] crossed = pairs.crossed();
+        int trials = time.length;
         int[] counts = java.util.stream.IntStream.range(0, trials).parallel().mapToObj(i -> {
             boolean mine = Crossing.of(Smoother.smooth(time[i][0], event[i][0]), Smoother.smooth(time[i][1], event[i][1])).crossed();
             return new int[] {mine == crossed[i] ? 1 : 0, mine ? 1 : 0, crossed[i] ? 1 : 0};

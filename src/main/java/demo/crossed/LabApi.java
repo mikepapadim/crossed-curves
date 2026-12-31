@@ -1,0 +1,217 @@
+package demo.crossed;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import demo.crossed.trial.Crossing;
+import demo.crossed.trial.Design;
+import demo.crossed.trial.Fit;
+import demo.crossed.trial.Simulation;
+import demo.crossed.trial.Smoother;
+import demo.crossed.trial.Summary;
+import demo.crossed.trial.Trial;
+import io.quarkus.runtime.Quarkus;
+import io.quarkus.runtime.StartupEvent;
+import jakarta.enterprise.event.Observes;
+import jakarta.inject.Inject;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.eclipse.microprofile.openapi.annotations.Operation;
+import org.jboss.logging.Logger;
+import org.jboss.resteasy.reactive.server.ServerExceptionMapper;
+
+@Path("/api")
+public class LabApi {
+
+    public record Status(boolean ready, String problem, String device, String version, int java, long startMillis, boolean aotCache) {
+    }
+
+    /**
+     * What to simulate. What is left out has the value of AstraZeneca's two-arm study.
+     *
+     * @param treatedPatients as many as control if left out
+     * @param second share of patients with a second Weibull distribution; then the ratio must be 1, as the hazards would not be proportional
+     * @param treatedShape a shape of its own for the treated arm, so that the true hazards are not proportional
+     * @param first number of the first trial: with the same seed, trials 1000 to 1999 follow trials 0 to 999
+     * @param interval of time for the table of errors
+     * @param curves how many trials to return with their curves, at most 200
+     * @param observedShare of a real trial: counts the simulated trials that cross at least as much
+     */
+    public record Request(Integer patients, Integer treatedPatients, Double shape, Double scale, Double hazardRatio, Double second, Double shape2, Double scale2,
+            Double treatedShape, Double treatedScale, Double censoringShape, Double censoringScale, Double followUp, Double step,
+            Integer seed, Integer first, Integer trials, Double interval, Double until, Integer curves, Double observedShare) {
+
+        Design design() {
+            int n = or(patients, 1000);
+            int m = or(treatedPatients, n);
+            double k = or(shape, 1);
+            double s = or(scale, 40);
+            double ratio = or(hazardRatio, 0.7);
+            double mix = or(second, 0);
+            double lostShape = or(censoringShape, 3);
+            double lostScale = or(censoringScale, 80);
+            double end = or(followUp, 1000);
+            double each = or(step, 0.1);
+            if (mix > 0) {
+                if (hazardRatio != null && hazardRatio != 1) {
+                    throw new IllegalArgumentException("A mixture of two distributions works only with a hazard ratio of 1");
+                }
+                return new Design(new Design.Arm(n, k, s, mix, or(shape2, 1), or(scale2, 40)), new Design.Arm(m, k, s, mix, or(shape2, 1), or(scale2, 40)), lostShape, lostScale, end, each);
+            }
+            if (treatedShape != null || treatedScale != null) {
+                return new Design(Design.Arm.weibull(n, k, s), Design.Arm.weibull(m, or(treatedShape, k), or(treatedScale, s)), lostShape, lostScale, end, each);
+            }
+            return Design.proportional(n, m, k, s, ratio, lostShape, lostScale, end, each);
+        }
+
+        static double or(Double value, double other) {
+            return value == null ? other : value;
+        }
+
+        static int or(Integer value, int other) {
+            return value == null ? other : value;
+        }
+    }
+
+    public record Pair(float controlEnd, float[] control, float treatedEnd, float[] treated, double share) {
+    }
+
+    /** @param crossed trials whose curves cross, by the rule of the study @param low and high: 95 % interval of the rate, from the number of trials alone */
+    public record Result(int trials, int crossed, double rate, double low, double high, Integer atLeastAsMuch, List<Summary.Trusted> trusted, int[] shares,
+            List<Summary.Band> control, List<Summary.Band> treated, List<Summary.Error> controlByTime, List<Summary.Error> controlByRisk,
+            List<Summary.Error> treatedByTime, List<Summary.Error> treatedByRisk, List<Pair> curves, String device, double seconds, Request settings) {
+    }
+
+    public record Read(String[] arms, int[] patients, int[] events, double[] ends, double[][] hazards, boolean crossed, double share, Double firstTime, double[][] atRiskTimes, int[] atRisk,
+            Fit fit, Request settings) {
+    }
+
+    public record Problem(String problem) {
+    }
+
+    private static volatile long startMillis;
+
+    @Inject
+    Lab lab;
+
+    @ConfigProperty(name = "quarkus.http.port")
+    int port;
+
+    void started(@Observes StartupEvent event) {
+        startMillis = Start.millis();
+        var log = Logger.getLogger("Quarkus");
+        log.infof("Quarkus %s is running on Java %d, started in %d ms", version(), Runtime.version().feature(), startMillis);
+        log.infof("open http://localhost:%d", port);
+    }
+
+    private static String version() {
+        return Quarkus.class.getPackage().getImplementationVersion();
+    }
+
+    @GET
+    @Path("/status")
+    @Operation(summary = "Whether the simulation is ready, and on which device it runs")
+    public Status status() {
+        return new Status(lab.ready(), lab.problem(), lab.device(), version(), Runtime.version().feature(), startMillis, Start.AOT_CACHE);
+    }
+
+    @POST
+    @Path("/simulate")
+    @Operation(summary = "Simulate trials and count how often the smoothed hazards cross", description = "The same settings and seed give the same trials.")
+    public Result simulate(Request request) {
+        Request r = request == null ? new Request(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null) : request;
+        Design design = r.design();
+        int trials = Request.or(r.trials, 1000);
+        int first = Request.or(r.first, 0);
+        if (trials < 1 || trials > 1_000_000 || first < 0 || first > 1_000_000_000) {
+            throw new IllegalArgumentException("Between 1 and 1,000,000 trials at a time");
+        }
+        double until = Request.or(r.until, Math.min(design.followUp(), 1.4 * design.censoringScale()));
+        double interval = Request.or(r.interval, 6);
+        if (!(until > 0) || !(interval > 0)) {
+            throw new IllegalArgumentException("The interval and the end of the axis must be more than 0");
+        }
+        Lab.Outcome outcome = lab.simulate(design, Request.or(r.seed, 1), first, trials, interval, until, Request.or(r.observedShare, -1));
+        Summary summary = outcome.summary();
+        double[] range = Summary.interval(summary.crossed(), trials);
+        var pairs = new ArrayList<Pair>();
+        Simulation.Batch sample = outcome.sample();
+        for (int i = 0; i < Math.min(Math.min(200, Request.or(r.curves, 0)), sample.trials()); i++) {
+            pairs.add(new Pair(sample.end()[2 * i], part(sample.curves(), 2 * i), sample.end()[2 * i + 1], part(sample.curves(), 2 * i + 1), sample.share(i)));
+        }
+        return new Result(trials, summary.crossed(), (double) summary.crossed() / trials, range[0], range[1], r.observedShare == null ? null : summary.atLeast(), summary.trusted(), summary.shares(),
+                summary.band(0), summary.band(1), summary.byTime(0), summary.byRisk(0), summary.byTime(1), summary.byRisk(1), pairs, lab.device(), outcome.seconds(), r);
+    }
+
+    private static float[] part(float[] curves, int arm) {
+        return java.util.Arrays.copyOfRange(curves, arm * Smoother.POINTS, (arm + 1) * Smoother.POINTS);
+    }
+
+    @POST
+    @Path("/trial")
+    @Consumes({MediaType.TEXT_PLAIN, "text/csv"})
+    @Operation(summary = "Smooth the hazards of a real trial and fit proportional hazards to it", description = "A table with the columns time, event (1 or 0) and arm. Nothing is stored. The settings in the answer can be sent to /api/simulate.")
+    public Read trial(String table, @QueryParam("control") String control) {
+        Trial trial = Trial.read(table, control);
+        Smoother.Curve a = Smoother.smooth(trial.time()[0], trial.event()[0]);
+        Smoother.Curve b = Smoother.smooth(trial.time()[1], trial.event()[1]);
+        Fit fit = Fit.of(trial.time(), trial.event());
+        Design design = trial.proportional(fit);
+        Crossing crossing = Crossing.of(a, b, design.step());
+        int[] atRisk = {10, 25, 50, 100, 200};
+        var times = new double[2][atRisk.length];
+        for (int arm = 0; arm < 2; arm++) {
+            double[] sorted = trial.time()[arm].clone();
+            java.util.Arrays.sort(sorted);
+            for (int i = 0; i < atRisk.length; i++) {
+                times[arm][i] = atRisk[i] <= sorted.length ? sorted[sorted.length - atRisk[i]] : -1;
+            }
+        }
+        double until = 1.05 * Math.max(a.end(), b.end());
+        var settings = new Request(design.control().patients(), design.treated().patients(), fit.shape(), fit.scale(), fit.ratio(), null, null, null, null, null, design.censoringShape(), design.censoringScale(),
+                design.followUp(), design.step(), 1, 0, 1000, until / 20, until, 0, crossing.share());
+        return new Read(trial.arms(), new int[] {trial.time()[0].length, trial.time()[1].length}, new int[] {java.util.Arrays.stream(trial.event()[0]).sum(), java.util.Arrays.stream(trial.event()[1]).sum()},
+                new double[] {a.end(), b.end()}, new double[][] {a.hazard(), b.hazard()}, crossing.crossed(), crossing.share(), crossing.crossed() ? crossing.first() : null, times, atRisk, fit, settings);
+    }
+
+    /** The code that the page shows. */
+    @GET
+    @Path("/code")
+    @Operation(hidden = true)
+    public Map<String, String> code() throws IOException {
+        return Map.of("draw", source("draw"), "hazard", source("hazard"), "cross", source("cross"));
+    }
+
+    private static String source(String part) throws IOException {
+        try (var in = LabApi.class.getResourceAsStream("/code/Kernels.java")) {
+            String source = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            source = source.substring(source.indexOf('\n', source.indexOf("// tag::" + part)) + 1, source.indexOf("// end::" + part));
+            return source.stripTrailing().stripIndent();
+        }
+    }
+
+    @GET
+    @Path("/example")
+    @Produces("text/csv")
+    @Operation(summary = "A simulated trial, as an example of the table for /api/trial")
+    public String example() throws IOException {
+        try (var in = LabApi.class.getResourceAsStream("/example.csv")) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    @ServerExceptionMapper
+    public Response wrong(IllegalArgumentException e) {
+        return Response.status(400).type(MediaType.APPLICATION_JSON).entity(new Problem(e.getMessage())).build();
+    }
+}

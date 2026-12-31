@@ -1,0 +1,328 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const BLUE = '#2a78d6', ORANGE = '#eb6834', DIM = '#59616b';
+const FIELDS = [
+  ['patients', 'Patients per arm', 20, 2000, 10], ['hazardRatio', 'True hazard ratio', .3, 1.5, .01], ['shape', 'Shape of the event times', .4, 3, .05], ['scale', 'Scale of the event times', 5, 200, 1],
+  ['censoringShape', 'Shape of the censoring', .5, 6, .1], ['censoringScale', 'Scale of the censoring', 10, 400, 1], ['followUp', 'End of follow-up', 10, 1000, 5]];
+const STUDY = {patients: 1000, hazardRatio: .7, shape: 1, scale: 40, censoringShape: 3, censoringScale: 80, followUp: 1000, step: .1, seed: 1, interval: 6};
+const PRESETS = [
+  ['Two arms, 1,000 patients each', {}], ['Two arms, 300 patients each', {patients: 300}], ['No effect, 1,000 patients each', {hazardRatio: 1}],
+  ['Mixture of two Weibulls', {hazardRatio: 1, shape: 1.6, second: .5, shape2: 3.5, scale2: 20}]];
+let view = 'design', settings = {...STUDY}, planned = settings, trial = null, trialText = '', trialSettings = null, result = null, single = -1, asked = 0, timer = 0;
+
+function el(name, attributes = {}, text) {
+  const e = document.createElement(name);
+  for (const [k, v] of Object.entries(attributes)) k === 'class' ? e.className = v : e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function shape(parent, name, attributes, text) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', name);
+  for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  parent.append(e);
+  return e;
+}
+const percent = (x, digits = 0) => (100 * x).toFixed(digits) + ' %';
+const short = x => x === 0 ? '0' : Math.abs(x) >= 100 ? Math.round(x).toLocaleString('en') : String(+x.toPrecision(3));
+function ticks(most, about = 6) {
+  const raw = most / about, ten = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(m => m * ten).find(s => s >= raw * .999);
+  return Array.from({length: Math.floor(most / step + 1e-6) + 1}, (_, i) => i * step);
+}
+
+/* An empty plot with axes; x and y turn values into places. */
+function plot(svg, {xMost, yMost, xName, yName, height = 330, yText = short, xTicks}) {
+  const width = 900, left = 62, right = 18, top = 26, bottom = 44;
+  svg.replaceChildren();
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  const x = v => left + v / xMost * (width - left - right), y = v => height - bottom - v / yMost * (height - top - bottom);
+  for (const t of ticks(yMost, 5)) {
+    shape(svg, 'line', {x1: left, x2: width - right, y1: y(t), y2: y(t), stroke: t ? '#eceff2' : '#aeb6c0'});
+    shape(svg, 'text', {x: left - 8, y: y(t) + 4, 'text-anchor': 'end', fill: DIM}, yText(t));
+  }
+  for (const t of xTicks || ticks(xMost, 9)) shape(svg, 'text', {x: x(t), y: height - bottom + 19, 'text-anchor': 'middle', fill: DIM}, short(t));
+  shape(svg, 'text', {x: (left + width - right) / 2, y: height - 6, 'text-anchor': 'middle', fill: DIM}, xName);
+  shape(svg, 'text', {x: 4, y: 13, fill: DIM}, yName);
+  const clip = 'clip-' + svg.id, defs = shape(svg, 'defs', {}), box = shape(defs, 'clipPath', {id: clip});
+  shape(box, 'rect', {x: left, y: top - 4, width: width - left - right, height: height - top - bottom + 4});
+  const marks = shape(svg, 'g', {'clip-path': `url(#${clip})`});
+  return {x, y, marks, svg, xMost, left, right, top, bottom, width, height};
+}
+const path = (points, p) => points.map(([a, b], i) => (i ? 'L' : 'M') + p.x(a).toFixed(1) + ' ' + p.y(b).toFixed(1)).join('');
+const line = (p, points, color, more = {}) => points.length && shape(p.marks, 'path', {d: path(points, p), fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'round', ...more});
+
+function tip(event, title, rows) {
+  const t = $('tip');
+  t.replaceChildren(el('span', {}, title), ...rows.map(([color, value, name]) => {
+    const row = el('div'), key = el('i');
+    key.style.borderColor = color;
+    row.append(key, el('b', {}, value), el('span', {}, name));
+    return row;
+  }));
+  t.hidden = false;
+  const box = t.getBoundingClientRect();
+  t.style.left = Math.min(event.clientX + 16, innerWidth - box.width - 8) + 'px';
+  t.style.top = Math.max(8, event.clientY - box.height - 12) + 'px';
+}
+function hover(p, find) { // a line that follows the pointer, and the values there
+  const cross = shape(p.svg, 'line', {y1: p.top, y2: p.height - p.bottom, stroke: '#7c8591', visibility: 'hidden'});
+  const area = shape(p.svg, 'rect', {x: p.left, y: p.top, width: p.width - p.left - p.right, height: p.height - p.top - p.bottom, fill: 'transparent'});
+  area.addEventListener('pointermove', e => {
+    const box = p.svg.getBoundingClientRect(), at = ((e.clientX - box.left) / box.width * p.width - p.left) / (p.width - p.left - p.right) * p.xMost;
+    const found = find(at);
+    if (!found) return;
+    cross.setAttribute('x1', p.x(found.x)); cross.setAttribute('x2', p.x(found.x)); cross.setAttribute('visibility', 'visible');
+    tip(e, found.title, found.rows);
+  });
+  area.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); $('tip').hidden = true; });
+}
+function legend(entries) {
+  $('hazard-legend').replaceChildren(...entries.map(([name, color, kind]) => {
+    const span = el('span'), key = el('i');
+    key.style.cssText = kind === 'band' ? `height:11px;background:${color};opacity:.22` : `border-top:${kind === 'dash' ? '2px dashed' : '3px solid'} ${color}`;
+    span.append(key, name);
+    return span;
+  }));
+}
+const curve = (end, values) => Array.from(values, (v, i) => [end * i / (values.length - 1), v]);
+function read(points, at) {
+  if (at < 0 || at > points.at(-1)[0]) return null;
+  const place = at / points.at(-1)[0] * (points.length - 1), i = Math.min(Math.floor(place), points.length - 2);
+  return points[i][1] + (place - i) * (points[i + 1][1] - points[i][1]);
+}
+
+function drawHazards() {
+  const r = result, own = view === 'trial' && trial, pair = single >= 0 ? r.curves[single % r.curves.length] : null;
+  const names = own ? trial.arms : ['Control', 'Treated'];
+  const most = r.control.at(-1).time;
+  const tops = [...r.control, ...r.treated].flatMap(b => [b.high ?? 0, b.time < most * .9 ? b.truth : 0]).concat(own ? trial.hazards.flat() : [], pair ? [...pair.control, ...pair.treated] : []).filter(Number.isFinite).sort((a, b) => a - b);
+  const p = plot($('hazards'), {xMost: most, yMost: 1.05 * tops[Math.floor(tops.length * .985)], xName: 'Time', yName: 'Hazard', height: 380});
+  const arms = [[r.control, BLUE], [r.treated, ORANGE]];
+  if (!pair) for (const [bands, color] of arms) {
+    const inside = bands.filter(b => b.high !== null);
+    shape(p.marks, 'path', {d: path([...inside.map(b => [b.time, b.high]), ...inside.map(b => [b.time, b.low]).reverse()], p) + 'Z', fill: color, opacity: .17});
+    if (!own) line(p, inside.map(b => [b.time, b.middle]), color);
+  }
+  for (const [bands, color] of arms) line(p, bands.map(b => [b.time, b.truth]), color, {'stroke-dasharray': '6 5', 'stroke-width': 1.6});
+  const shown = own && !pair ? [curve(trial.ends[0], trial.hazards[0]), curve(trial.ends[1], trial.hazards[1])] : pair ? [curve(pair.controlEnd, pair.control), curve(pair.treatedEnd, pair.treated)] : null;
+  if (shown) shown.forEach((points, i) => line(p, points, arms[i][1], {'stroke-width': 2.6}));
+  if (own && !pair) for (const risk of [50]) {
+    const at = Math.min(...trial.atRiskTimes.map(t => t[trial.atRisk.indexOf(risk)]));
+    if (at > 0 && at < most) {
+      shape(p.svg, 'line', {x1: p.x(at), x2: p.x(at), y1: p.top, y2: p.height - p.bottom, stroke: '#7c8591', 'stroke-dasharray': '2 3'});
+      shape(p.svg, 'text', {x: p.x(at) + 6, y: p.top + 10, fill: DIM}, `fewer than ${risk} at risk in one arm`);
+    }
+  }
+  $('hazard-title').textContent = pair ? `Simulated trial ${single % r.curves.length + 1}: the curves ${pair.share > 0 ? 'cross' : 'do not cross'}` : own ? 'Your trial, and what chance does to trials like it' : 'Smoothed hazards of all simulated trials';
+  legend(pair ? [['Control', BLUE], ['Treated', ORANGE], ['True hazards', DIM, 'dash']]
+    : own ? [[names[0], BLUE], [names[1], ORANGE], ['Nine in ten simulated trials', DIM, 'band'], ['Fitted hazards', DIM, 'dash']]
+    : [['Control, middle curve', BLUE], ['Treated, middle curve', ORANGE], ['Nine in ten trials', DIM, 'band'], ['True hazards', DIM, 'dash']]);
+  $('hazard-note').textContent = pair ? '' : 'The bands end where fewer than half of the trials still have a curve.';
+  hover(p, at => {
+    if (at < 0 || at > most) return null;
+    const i = Math.round(at / most * (r.control.length - 1)), t = r.control[i].time, rows = [];
+    arms.forEach(([bands, color], a) => {
+      if (shown) { const v = read(shown[a], t); if (v !== null) rows.push([color, short(v), names[a]]); }
+      else if (bands[i].middle !== null) rows.push([color, short(bands[i].middle), `${names[a]}, ${short(bands[i].low)} to ${short(bands[i].high)}`]);
+      rows.push([color, short(bands[i].truth), own ? 'fitted' : 'true']);
+    });
+    return {x: t, title: 'Time ' + short(t), rows};
+  });
+}
+function drawTrusted() {
+  const t = result.trusted, most = t.at(-1).atRisk, p = plot($('trusted'), {xMost: most, yMost: Math.max(.1, 1.1 * Math.max(...t.map(a => a.high))), xName: 'Smallest number of patients at risk in either arm', yName: 'Trials whose curves cross', height: 250, yText: v => percent(v)});
+  shape(p.marks, 'path', {d: path([...t.map(a => [a.atRisk, a.high]), ...t.map(a => [a.atRisk, a.low]).reverse()], p) + 'Z', fill: '#1f5fae', opacity: .15});
+  line(p, t.map(a => [a.atRisk, a.rate]), '#1f5fae');
+  shape(p.marks, 'circle', {cx: p.x(t[0].atRisk), cy: p.y(t[0].rate), r: 4.5, fill: '#1f5fae'});
+  shape(p.svg, 'text', {x: p.x(t[0].atRisk) + 10, y: p.y(t[0].rate) - 4, fill: '#191c20'}, percent(t[0].rate) + ' to the end of the curves');
+  hover(p, at => { const a = t.reduce((b, c) => Math.abs(c.atRisk - at) < Math.abs(b.atRisk - at) ? c : b); return {x: a.atRisk, title: `At least ${a.atRisk} at risk`, rows: [['#1f5fae', percent(a.rate, 1), `cross (${percent(a.low, 1)} to ${percent(a.high, 1)})`]]}; });
+}
+function drawErrors() {
+  const one = settings.second > 0 || settings.hazardRatio === 1;
+  $('errors-text').textContent = `Mean absolute error of the smoothed hazard of the control arm, over ${result.trials.toLocaleString('en')} trials. The errors in one trial are first averaged within each interval, as in the study.`;
+  for (const [id, rows, name] of [['by-risk', result.controlByRisk, 'Patients at risk'], ['by-time', result.controlByTime.filter(e => e.trials >= result.trials / 2), 'Time']]) {
+    if (!rows.length) continue;
+    const sorted = rows.map(e => e.error).sort((a, b) => a - b), p = plot($(id), {xMost: rows.at(-1).upper, yMost: 1.1 * Math.min(sorted.at(-1), 6 * sorted[Math.floor(sorted.length / 2)]), xName: name, yName: 'Mean absolute error of the hazard', height: 260});
+    for (const e of rows) {
+      const x = p.x(e.lower) + 1, w = Math.max(1, p.x(e.upper) - p.x(e.lower) - 2), y = Math.max(p.y(e.error), p.top - 4);
+      const bar = shape(p.marks, 'path', {d: `M${x} ${p.y(0)}V${y + 3}q0 -3 3 -3H${x + w - 3}q3 0 3 3V${p.y(0)}Z`, fill: BLUE});
+      bar.addEventListener('pointermove', v => tip(v, `${name}: ${short(e.lower)} to ${short(e.upper)}`, [[BLUE, short(e.error), 'mean error'], [BLUE, short(e.percent) + ' %', 'of the true hazard']]));
+      bar.addEventListener('pointerleave', () => { $('tip').hidden = true; });
+    }
+    $(id === 'by-risk' ? 'risk-table' : 'time-table').replaceChildren(table([name, 'Error', 'Percent', 'Trials'], rows.map(e => [`${short(e.lower)} to ${short(e.upper)}`, e.error.toFixed(5), e.percent.toFixed(2), e.trials])));
+  }
+}
+function table(names, rows) {
+  const t = el('table'), head = el('tr');
+  names.forEach((n, i) => head.append(el('th', i ? {class: 'n'} : {}, n)));
+  t.append(head, ...rows.map(r => { const tr = el('tr'); r.forEach((c, i) => tr.append(el('td', i ? {class: 'n'} : {}, c))); return tr; }));
+  return t;
+}
+const bandRows = () => result.control.map((c, i) => { const t = result.treated[i]; return [c.time, c.truth, c.low, c.middle, c.high, t.truth, t.low, t.middle, t.high]; });
+const BANDS = ['time', 'control true', 'control 5 %', 'control middle', 'control 95 %', 'treated true', 'treated 5 %', 'treated middle', 'treated 95 %'];
+
+function show() {
+  if (!result) return;
+  if (view === 'errors') return drawErrors();
+  drawHazards();
+  drawTrusted();
+  const s = settings, ratio = s.second > 0 ? 1 : s.hazardRatio;
+  $('headline').textContent = `The curves cross in ${percent(result.rate, result.trials > 5000 ? 1 : 0)} of the trials`;
+  $('sub').textContent = `${ratio === 1 ? 'Both arms have the same true hazard.' : `The true hazard ratio is ${short(ratio)} at all times, so every crossing is chance.`} ${result.trials.toLocaleString('en')} simulated trials, 95 % interval ${percent(result.low, 1)} to ${percent(result.high, 1)}.`;
+  $('speed').textContent = `${result.trials.toLocaleString('en')} trials in ${result.seconds < 1 ? Math.round(result.seconds * 1000) + ' ms' : result.seconds.toFixed(1) + ' s'} on the ${result.device}`;
+  $('numbers').replaceChildren(table(BANDS, bandRows().map(r => r.map(v => v === null ? '' : short(v)))));
+  if (view === 'trial' && trial) verdict();
+}
+function verdict() {
+  const much = result.atLeastAsMuch / result.trials;
+  $('verdict').hidden = false;
+  if (!trial.crossed) {
+    $('verdict-text').textContent = 'The smoothed hazards of this trial do not cross.';
+    $('verdict-more').textContent = `In simulated trials like it, with the same hazard ratio at all times, they cross in ${percent(result.rate)}.`;
+  } else {
+    $('verdict-text').textContent = much > .05 ? `A crossing like this one is common, even if the hazard ratio never changes.` : `A crossing like this one is uncommon if the hazard ratio never changes.`;
+    $('verdict-more').textContent = `The treated arm is at or above control for ${percent(trial.share)} of the compared time, first at time ${short(trial.firstTime)}. Of ${result.trials.toLocaleString('en')} simulated trials with a constant hazard ratio, ${percent(result.rate)} cross, and ${percent(much, 1)} for as large a share. This describes what chance can do under the assumptions below. It does not prove that the hazards are proportional, or that they are not.`;
+  }
+  const f = trial.fit;
+  $('settings-note').textContent = `Fitted to your trial: Weibull times with a hazard ratio of ${short(f.ratio)} (about ${short(f.low)} to ${short(f.high)}), and Weibull censoring. Change them to see how much the answer depends on them.`;
+}
+
+async function post(address, body, type = 'application/json') {
+  const answer = await fetch(address, {method: 'POST', headers: {'Content-Type': type}, body}), value = await answer.json().catch(() => ({}));
+  if (!answer.ok) throw new Error(value.problem || 'The server could not do that');
+  return value;
+}
+function problem(text) { $('problem').hidden = !text; $('problem').textContent = text || ''; }
+async function run(trials) {
+  const mine = ++asked, late = setTimeout(() => $('work').classList.add('busy'), 150);
+  try {
+    const r = await post('/api/simulate', JSON.stringify({...settings, trials, curves: 60}));
+    if (mine !== asked) return;
+    result = r;
+    problem('');
+    show();
+    if (trials < 10000) timer = setTimeout(() => run(10000), 350); // first fast, then exact
+  } catch (e) { if (mine === asked) problem(e.message); }
+  finally { clearTimeout(late); if (mine === asked) $('work').classList.remove('busy'); }
+}
+function change() { clearTimeout(timer); writeR(); timer = setTimeout(() => run(1000), 30); }
+
+function sliders() {
+  $('sliders').replaceChildren(...FIELDS.filter(([k]) => !(settings.second > 0 && (k === 'hazardRatio' || k === 'shape' || k === 'scale')) && !(view === 'errors' && k === 'hazardRatio')).map(([key, name, low, high, step]) => {
+    const label = el('label', {}, name), value = settings[key], top = Math.max(high, value * 2), bottom = Math.min(low, value / 2);
+    const slider = el('input', {type: 'range', min: bottom, max: top, step: value > high || value < low ? 'any' : step, 'aria-label': name}), number = el('input', {type: 'number', step: 'any', 'aria-label': name + ', as a number'});
+    slider.value = value; number.value = +value.toPrecision(4);
+    const set = v => { settings[key] = key === 'patients' ? Math.round(v) : v; if (key === 'patients') delete settings.treatedPatients; change(); };
+    slider.oninput = () => { number.value = +(+slider.value).toPrecision(4); set(+slider.value); };
+    number.onchange = () => { if (+number.value > 0) { slider.value = number.value; set(+number.value); } };
+    label.append(number, slider);
+    return label;
+  }));
+}
+function open(name) {
+  view = name;
+  document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-selected', b.dataset.view === name));
+  document.querySelectorAll('[data-panel]').forEach(p => { p.hidden = !p.dataset.panel.split(' ').includes(name); });
+  if (name === 'trial') { $('work').hidden = !trial; if (trial) settings = trialSettings; } else settings = planned;
+  $('settings-note').textContent = name === 'trial' ? '' : settings.second > 0 ? 'Half of the patients have Weibull times of shape 1.6 and scale 40, half of shape 3.5 and scale 20, in both arms.' : 'Weibull times. Shape 1 is a constant hazard, 1 / scale. The starting values are those of the study.';
+  single = -1; press();
+  if (['design', 'errors'].includes(name) || name === 'trial' && trial) { sliders(); result = null; change(); }
+}
+function press() { $('one').setAttribute('aria-pressed', single >= 0); $('next').hidden = single < 0; }
+
+async function check(text, control) {
+  try {
+    trial = await post('/api/trial' + (control ? '?control=' + encodeURIComponent(control) : ''), text, 'text/csv');
+    trialText = text;
+    trialSettings = Object.fromEntries(Object.entries(trial.settings).filter(([, v]) => v !== null));
+    problem('');
+    $('control').replaceChildren(...[...trial.arms].map(a => el('option', {value: a}, a)));
+    $('control-label').hidden = false;
+    open('trial');
+  } catch (e) { problem(e.message); }
+}
+function save(name, content, type) {
+  const a = el('a', {download: name});
+  a.href = URL.createObjectURL(content instanceof Blob ? content : new Blob([content], {type}));
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const csv = rows => rows.map(r => r.map(v => v ?? '').join(',')).join('\n') + '\n';
+function picture() {
+  const copy = $('hazards').cloneNode(true);
+  copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); copy.setAttribute('width', 900); copy.setAttribute('height', 380);
+  copy.querySelectorAll('text').forEach(t => t.setAttribute('font-family', 'Helvetica, Arial, sans-serif') || t.setAttribute('font-size', 13));
+  copy.prepend(Object.assign(document.createElementNS('http://www.w3.org/2000/svg', 'rect'), {}));
+  const back = copy.firstChild; back.setAttribute('width', 900); back.setAttribute('height', 380); back.setAttribute('fill', '#fff');
+  return new XMLSerializer().serializeToString(copy);
+}
+const EXPORTS = {
+  csv: () => save('crossed-curves.csv', csv([BANDS.map(n => n.replaceAll(' %', '%').replaceAll(' ', '_')), ...bandRows()]), 'text/csv'),
+  json: () => save('crossed-curves.json', JSON.stringify(result, null, 1), 'application/json'),
+  errors: () => save('errors.csv', csv([['by', 'lower', 'upper', 'error', 'percent', 'trials'], ...result.controlByRisk.map(e => ['at risk', e.lower, e.upper, e.error, e.percent, e.trials]), ...result.controlByTime.map(e => ['time', e.lower, e.upper, e.error, e.percent, e.trials])]), 'text/csv'),
+  svg: () => save('hazards.svg', picture(), 'image/svg+xml'),
+  png: () => {
+    const image = new Image(), canvas = el('canvas', {width: 1800, height: 760});
+    image.onload = () => { canvas.getContext('2d').drawImage(image, 0, 0, 1800, 760); canvas.toBlob(b => save('hazards.png', b)); };
+    image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(picture());
+  }};
+
+function writeR() {
+  const s = planned, fields = Object.entries(s).filter(([k, v]) => v !== undefined && !['curves', 'trials'].includes(k)).map(([k, v]) => `${k} = ${v}`).join(', ');
+  $('r-code').textContent = `library(httr2)
+server <- "${location.origin}/api"
+
+# Plan a trial: how often do the smoothed hazards cross by chance?
+r <- request(server) |> req_url_path_append("simulate") |>
+  req_body_json(list(${fields}, trials = 10000)) |>
+  req_perform() |> resp_body_json(simplifyVector = TRUE)
+c(r$rate, r$low, r$high)   # crossing rate and its 95 % interval
+r$trusted                  # the rate, if the curves are read only while so many are at risk
+r$controlByTime            # mean absolute errors, as in the study
+
+# Check a trial: a data frame with the columns time, event and arm
+trial <- read.csv(text = resp_body_string(req_perform(request(paste0(server, "/example")))))
+mine <- request(server) |> req_url_path_append("trial") |>
+  req_body_raw(paste(capture.output(write.csv(trial, row.names = FALSE)), collapse = "\\n"), "text/csv") |>
+  req_perform() |> resp_body_json(simplifyVector = TRUE)
+settings <- Filter(Negate(is.null), mine$settings)
+settings$trials <- 10000
+s <- request(server) |> req_url_path_append("simulate") |> req_body_json(settings) |>
+  req_perform() |> resp_body_json(simplifyVector = TRUE)
+s$atLeastAsMuch / s$trials # share of simulated trials that cross at least as much as yours`;
+}
+
+document.querySelectorAll('nav button').forEach(b => { b.onclick = () => open(b.dataset.view); });
+document.querySelectorAll('[data-export]').forEach(b => { b.onclick = () => result && EXPORTS[b.dataset.export](); });
+PRESETS.forEach(([name], i) => $('preset').append(el('option', {value: i}, name)));
+$('preset').onchange = () => { planned = {...STUDY, ...PRESETS[$('preset').value][1]}; open(view); };
+$('one').onclick = () => { single = single < 0 ? 0 : -1; press(); show(); };
+$('next').onclick = () => { single++; show(); };
+$('file').onchange = async e => { const f = e.target.files[0]; if (f) check(await f.text()); e.target.value = ''; };
+$('example').onclick = async () => check(await (await fetch('/api/example')).text());
+$('control').onchange = () => check(trialText, $('control').value);
+$('save').onclick = () => save('settings.json', JSON.stringify(settings, null, 1), 'application/json');
+$('open').onchange = async e => {
+  try {
+    const s = JSON.parse(await e.target.files[0].text());
+    planned = {...STUDY, ...Object.fromEntries(Object.entries(s).filter(([k, v]) => typeof v === 'number' && k !== 'trials' && k !== 'curves'))};
+    open(view === 'trial' ? 'design' : view);
+  } catch { problem('This file does not hold settings'); }
+  e.target.value = '';
+};
+$('copy').onclick = () => navigator.clipboard.writeText($('r-code').textContent);
+
+(async function start() {
+  for (;;) {
+    try {
+      const s = await (await fetch('/api/status')).json();
+      $('device').textContent = s.ready ? `Simulates on the ${s.device}` : s.problem ? '' : 'Preparing the simulation';
+      if (s.problem) return problem('The simulation did not start: ' + s.problem);
+      if (s.ready) break;
+    } catch { $('device').textContent = 'No answer from the server'; }
+    await new Promise(r => setTimeout(r, 250));
+  }
+  const code = await (await fetch('/api/code')).json();
+  $('code').textContent = code.hazard + '\n\n' + code.cross;
+  open(location.hash.slice(1) || 'design');
+})();

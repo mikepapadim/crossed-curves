@@ -21,6 +21,27 @@ if (args[1] == "sets") {
          smoothed = m$bw.loc.sm, hazard = m$haz.est, btime = b$time, bhazard = b$hazard, blambda = b$lambda, bphi = b$phi), full)
   })
   write_json(sets, "src/test/resources/sets.json", digits = NA, auto_unbox = TRUE)
+} else if (args[1] == "errors") { # mean absolute errors of muhaz by time and by number at risk, as in the study
+  hw <- function(t, k, s) k / s * (t / s)^(k - 1); sw <- function(t, k, s) exp(-(t / s)^k)
+  one <- function(k, mixed) {
+    set.seed(5e6 + k); n <- 1000
+    s <- if (mixed) { a <- draw(n / 2, 1.6, 40); b <- draw(n / 2, 3.5, 20); list(t = c(a$t, b$t), d = c(a$d, b$d)) } else draw(n, 1, 40)
+    m <- muhaz(s$t, s$d); x <- m$est.grid[-1]; h <- m$haz.est[-1]
+    true <- if (mixed) (sw(x, 1.6, 40) * hw(x, 1.6, 40) + sw(x, 3.5, 20) * hw(x, 3.5, 20)) / (sw(x, 1.6, 40) + sw(x, 3.5, 20)) else rep(1 / 40, 100)
+    off <- cbind(abs(h - true), abs(h - true) / true); o <- sort(s$t)
+    at <- o[n + 1 - c(1, seq(25, n, 25))] # when so many were at risk
+    by <- function(bin, kind) { a <- aggregate(off, list(bin = bin), mean); data.frame(mixed, kind, a) }
+    rbind(by(ceiling(x / 6) * 6, "time"), by(25 * (41 - findInterval(-x, -at, left.open = FALSE)), "risk0"), by(sapply(x, function(v) { r <- which(at >= v); if (length(r)) 25 * max(r) else NA }), "risk"))
+  }
+  r <- do.call(rbind, mclapply(1:2000, function(k) rbind(one(k, FALSE), one(k, TRUE)), mc.cores = 12))
+  r <- r[r$kind != "risk0", ]
+  a <- aggregate(cbind(V1, V2) ~ mixed + kind + bin, r, function(v) c(mean(v), sd(v) / sqrt(length(v)), length(v)))
+  a <- data.frame(mixed = as.integer(a$mixed), kind = a$kind, upper = a$bin, mae = a$V1[, 1], se = a$V1[, 2], mape = 100 * a$V2[, 1], mapese = 100 * a$V2[, 2], trials = a$V1[, 3])
+  write.csv(a[order(a$mixed, a$kind, a$upper), ], "src/test/resources/study/errors.csv", row.names = FALSE, quote = FALSE); print(head(a, 12))
+} else if (args[1] == "fits") { # survreg on the first pairs
+  p <- read.csv(gzfile("src/test/resources/pairs.csv.gz")); r <- do.call(rbind, lapply(1:50, function(k) {
+    q <- p[p$trial == k, ]; f <- survreg(Surv(time, event) ~ arm, q); data.frame(shape = 1 / f$scale, scale = exp(coef(f)[[1]]), ratio = exp(-coef(f)[[2]] / f$scale)) }))
+  write.csv(r, "src/test/resources/fits.csv", row.names = FALSE)
 } else if (args[1] == "pairs") { # raw trials with the answer of muhaz, to compare trial by trial
   set.seed(77); n <- 300; con <- gzfile("src/test/resources/pairs.csv.gz", "w")
   writeLines("trial,arm,time,event,crossed", con)

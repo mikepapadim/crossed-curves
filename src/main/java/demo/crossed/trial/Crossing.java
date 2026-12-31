@@ -5,8 +5,9 @@ package demo.crossed.trial;
  * of time, and they cross if the treated arm is at or above the control arm at any of these times.
  *
  * @param share of the compared times with the treated arm at or above the control arm; this measure is ours, not theirs
+ * @param first of these times, or -1
  */
-public record Crossing(boolean crossed, double share) {
+public record Crossing(boolean crossed, double share, double first) {
 
     static final double STEP = 0.1;
 
@@ -18,11 +19,15 @@ public record Crossing(boolean crossed, double share) {
         double shared = Math.min(control.end(), treated.end());
         int times = 0;
         int above = 0;
+        double first = -1;
         for (int i = 0; i * step <= shared; i++) {
             times++;
-            above += at(control, i * step) <= at(treated, i * step) ? 1 : 0;
+            if (at(control, i * step) <= at(treated, i * step)) {
+                first = above == 0 ? i * step : first;
+                above++;
+            }
         }
-        return new Crossing(above > 0, (double) above / times);
+        return new Crossing(above > 0, (double) above / times, first);
     }
 
     static double at(Smoother.Curve curve, double time) {

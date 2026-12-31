@@ -13,6 +13,8 @@ final class Kernels {
 
     /** What is known of an arm after sorting: end, pilot bandwidth, events, events not after the end. */
     static final int FACTS = 4;
+    /** Numbers at risk for which the time is kept: 1, 2, ... times {@link Simulation#riskStep}. */
+    static final int MARKS = 40;
     private static final float NEVER = 1e30f;
     private static final float NOTHING = 1e-9f;
 
@@ -67,7 +69,7 @@ final class Kernels {
     }
 
     /** Keeps the events, with one over the number at risk as weight, and a table of how many come before each small step of time. */
-    static void prepare(KernelContext context, IntArray run, FloatArray times, FloatArray event, FloatArray weight, IntArray table, FloatArray facts, int most, int arms) {
+    static void prepare(KernelContext context, IntArray run, FloatArray times, FloatArray event, FloatArray weight, IntArray table, FloatArray facts, FloatArray marks, int most, int arms) {
         int arm = context.globalIdx;
         if (arm < arms) {
             int base = arm * most;
@@ -93,6 +95,10 @@ final class Kernels {
             while (entry < most) {
                 table.set(base + entry, events);
                 entry++;
+            }
+            for (int i = 0; i < MARKS; i++) {
+                int risk = (i + 1) * run.get(5);
+                marks.set(arm * MARKS + i, risk <= people ? TornadoMath.abs(times.get(base + people - risk)) : -1f);
             }
             facts.set(arm * FACTS, end);
             facts.set(arm * FACTS + 1, end / (8 * TornadoMath.pow(TornadoMath.max(events, 1), 0.2f)));
@@ -220,7 +226,7 @@ final class Kernels {
     }
 
     // tag::cross[]
-    /** Of the times compared, the share at which the treated arm is at or above the control arm. More than 0: they cross. */
+    /** Of the times compared, the share at which the treated arm is at or above the control arm, and the first of them or -1. */
     static void cross(KernelContext context, FloatArray design, FloatArray facts, FloatArray curves, FloatArray above, int trials) {
         int trial = context.globalIdx;
         if (trial < trials) {
@@ -230,12 +236,15 @@ final class Kernels {
             float shared = TornadoMath.min(end, end2);
             int times = (int) (shared / step) + 1;
             int count = 0;
+            float first = -1;
             for (int i = 0; i < times; i++) {
                 float control = read(curves, 2 * trial, i * step / end);
                 float treated = read(curves, 2 * trial + 1, i * step / end2);
+                first = control <= treated && count == 0 ? i * step : first;
                 count += control <= treated ? 1 : 0;
             }
-            above.set(trial, count / (float) times);
+            above.set(2 * trial, count / (float) times);
+            above.set(2 * trial + 1, first);
         }
     }
     // end::cross[]

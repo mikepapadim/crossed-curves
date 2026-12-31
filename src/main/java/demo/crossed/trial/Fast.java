@@ -93,6 +93,11 @@ public final class Fast {
         return end;
     }
 
+    /** The last time at which so many patients were at risk, or -1 if there never were. */
+    public double lastAtRisk(int patients) {
+        return patients <= people ? timeOf(order[people - patients]) : -1;
+    }
+
     public Smoother.Curve curve() {
         return new Smoother.Curve(end, hazard.clone(), bandwidth.clone(), null);
     }

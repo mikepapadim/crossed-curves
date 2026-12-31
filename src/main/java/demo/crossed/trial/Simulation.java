@@ -20,29 +20,51 @@ public final class Simulation {
      *
      * @param end of the curves, for control and treated of each trial
      * @param curves {@link Smoother#POINTS} values for control and as many for treated, of each trial
-     * @param above share of the times at which the treated arm is at or above the control arm
+     * @param above for each trial, the share of the times at which the treated arm is at or above the control arm, and the first of these times or -1
+     * @param marks for each arm of each trial, {@link #MARKS} times: when 1, 2, ... times {@link #riskStep} patients were still at risk; -1 if there never were so many
      */
-    public record Batch(int first, int trials, float[] end, float[] curves, float[] above) {
+    public record Batch(int first, int trials, float[] end, float[] curves, float[] above, float[] marks) {
         public boolean crossed(int i) {
-            return above[i] > 0;
+            return above[2 * i] > 0;
         }
+
+        public float share(int i) {
+            return above[2 * i];
+        }
+
+        public float firstTime(int i) {
+            return above[2 * i + 1];
+        }
+    }
+
+    public static final int MARKS = Kernels.MARKS;
+
+    /** Patients between two marks: 25 for 1,000, as in AstraZeneca's tables. */
+    public static int riskStep(Design design) {
+        return Math.max(5, Math.ceilDiv(Math.max(design.control().patients(), design.treated().patients()), 5 * MARKS) * 5);
     }
 
     private Simulation() {
     }
 
+    private static volatile boolean cpuOnly;
+
+    public static void useCpu() {
+        cpuOnly = true;
+    }
+
     public static boolean onGpu() {
-        return JitnnRuntime.backend() == Backend.TORNADO;
+        return !cpuOnly && JitnnRuntime.backend() == Backend.TORNADO;
     }
 
     public static Batch run(Design design, int seed, int first, int trials) {
-        return onGpu() ? gpu(design, seed, first, trials, false) : cpu(design, seed, first, trials, false);
+        return onGpu() ? gpu(design, seed, first, trials, true) : cpu(design, seed, first, trials, true);
     }
 
     static Batch gpu(Design design, int seed, int first, int trials, boolean clean) {
         int people = Math.max(design.control().patients(), design.treated().patients());
         int most = Math.max(128, Integer.highestOneBit(people - 1) * 2); // few sizes, so few kernels to compile
-        Tensor run = Tensor.of(new int[] {seed, first, design.control().patients(), design.treated().patients(), clean ? 1 : 0}, 5);
+        Tensor run = Tensor.of(new int[] {seed, first, design.control().patients(), design.treated().patients(), clean ? 1 : 0, riskStep(design)}, 6);
         Tensor numbers = Tensor.of(design.numbers(), 2 * Draw.EACH + 2);
         Tensor[] out = SIMULATE.applyAll(new int[] {trials, most}, null, run, numbers);
         float[] facts = out[0].toFloatArray();
@@ -50,14 +72,16 @@ public final class Simulation {
         for (int i = 0; i < end.length; i++) {
             end[i] = facts[i * Kernels.FACTS];
         }
-        return new Batch(first, trials, end, out[1].toFloatArray(), out[2].toFloatArray());
+        return new Batch(first, trials, end, out[1].toFloatArray(), out[2].toFloatArray(), out[3].toFloatArray());
     }
 
     static Batch cpu(Design design, int seed, int first, int trials, boolean clean) {
         FloatArray numbers = FloatArray.fromArray(design.numbers());
         var end = new float[2 * trials];
         var curves = new float[2 * trials * Smoother.POINTS];
-        var above = new float[trials];
+        var above = new float[2 * trials];
+        var marks = new float[2 * trials * MARKS];
+        int riskStep = riskStep(design);
         IntStream.range(0, trials).parallel().forEach(i -> {
             Room room = ROOM.get();
             room.fast.clean = clean;
@@ -65,13 +89,18 @@ public final class Simulation {
             for (int arm = 0; arm < 2; arm++) {
                 pair[arm] = room.smooth(design, numbers, seed, first + i, arm);
                 end[2 * i + arm] = (float) pair[arm].end();
+                for (int k = 0; k < MARKS; k++) {
+                    marks[(2 * i + arm) * MARKS + k] = (float) room.fast.lastAtRisk((k + 1) * riskStep);
+                }
                 for (int k = 0; k < Smoother.POINTS; k++) {
                     curves[(2 * i + arm) * Smoother.POINTS + k] = (float) pair[arm].hazard()[k];
                 }
             }
-            above[i] = (float) Crossing.of(pair[0], pair[1], design.step()).share();
+            Crossing crossing = Crossing.of(pair[0], pair[1], design.step());
+            above[2 * i] = (float) crossing.share();
+            above[2 * i + 1] = (float) crossing.first();
         });
-        return new Batch(first, trials, end, curves, above);
+        return new Batch(first, trials, end, curves, above, marks);
     }
 
     private static final ThreadLocal<Room> ROOM = ThreadLocal.withInitial(Room::new);
@@ -97,13 +126,15 @@ public final class Simulation {
     private static final CustomOp SIMULATE = CustomOp.builder("simulate").inputs(DType.I32, DType.F32)
             .output((in, n) -> Shape.of(2 * n[0], Kernels.FACTS), DType.F32)
             .output((in, n) -> Shape.of(2 * n[0], Smoother.POINTS), DType.F32)
-            .output((in, n) -> Shape.of(n[0]), DType.F32)
+            .output((in, n) -> Shape.of(n[0], 2), DType.F32)
+            .output((in, n) -> Shape.of(2 * n[0], Kernels.MARKS), DType.F32)
             .launch((e, n) -> {
                 IntArray run = e.i32(n.in(0));
                 FloatArray design = e.f32(n.in(1));
                 FloatArray facts = e.f32(n.out(0));
                 FloatArray curves = e.f32(n.out(1));
                 FloatArray above = e.f32(n.out(2));
+                FloatArray marks = e.f32(n.out(3));
                 int trials = n.iattr[0];
                 int most = n.iattr[1];
                 int arms = 2 * trials;
@@ -114,7 +145,7 @@ public final class Simulation {
                 FloatArray chosen = e.scratch(arms * Smoother.CHOICES);
                 e.task(Emitter.grid1D(arms * most), (graph, id) -> graph.task(id, Kernels::draw, e.context(), run, design, times, most, arms * most));
                 e.task(Emitter.grid1D(arms), (graph, id) -> graph.task(id, Kernels::sort, e.context(), times, other, most, arms));
-                e.task(Emitter.grid1D(arms), (graph, id) -> graph.task(id, Kernels::prepare, e.context(), run, times, other, weight, table, facts, most, arms));
+                e.task(Emitter.grid1D(arms), (graph, id) -> graph.task(id, Kernels::prepare, e.context(), run, times, other, weight, table, facts, marks, most, arms));
                 e.task(Emitter.grid1D(arms * Smoother.CHOICES), (graph, id) -> graph.task(id, Kernels::choose, e.context(), run, other, weight, table, facts, chosen, most, arms * Smoother.CHOICES));
                 e.task(Emitter.grid1D(arms * Smoother.POINTS), (graph, id) -> graph.task(id, Kernels::curve, e.context(), other, weight, table, facts, chosen, curves, most, arms * Smoother.POINTS));
                 e.task(Emitter.grid1D(trials), (graph, id) -> graph.task(id, Kernels::cross, e.context(), design, facts, curves, above, trials));

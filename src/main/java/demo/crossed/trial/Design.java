@@ -78,8 +78,8 @@ public record Design(Arm control, Arm treated, double censoringShape, double cen
     /** For {@link Draw}: seven numbers for each arm, then the length of the follow-up and the step. */
     float[] numbers() {
         return new float[] {
-                (float) control.shape, (float) control.scale, (float) control.second, (float) control.shape2, (float) control.scale2, (float) censoringShape, (float) censoringScale,
-                (float) treated.shape, (float) treated.scale, (float) treated.second, (float) treated.shape2, (float) treated.scale2, (float) censoringShape, (float) censoringScale,
+                (float) control.shape, (float) control.scale, Math.round(control.second * control.patients), (float) control.shape2, (float) control.scale2, (float) censoringShape, (float) censoringScale,
+                (float) treated.shape, (float) treated.scale, Math.round(treated.second * treated.patients), (float) treated.shape2, (float) treated.scale2, (float) censoringShape, (float) censoringScale,
                 (float) followUp, (float) step};
     }
 }

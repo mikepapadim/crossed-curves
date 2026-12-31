@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crossed Curves</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div><h1>Crossed Curves</h1><p>How often do smoothed hazards cross, although the treatment effect is the same at all times?</p></div>
+  <p id="device" role="status">Starting</p>
+</header>
+<nav role="tablist" aria-label="Views">
+  <button role="tab" data-view="design" aria-selected="true">Plan a trial</button>
+  <button role="tab" data-view="trial" aria-selected="false">Check a trial</button>
+  <button role="tab" data-view="errors" aria-selected="false">Errors of the smoother</button>
+  <button role="tab" data-view="validation" aria-selected="false">Validation against R</button>
+  <button role="tab" data-view="use" aria-selected="false">Use it from R</button>
+</nav>
+<p id="problem" role="alert" hidden></p>
+<main>
+  <section data-panel="trial" id="load" hidden>
+    <div class="row">
+      <label class="file">Open a CSV file<input type="file" id="file" accept=".csv,.txt,.tsv,text/csv"></label>
+      <button id="example">Use the example</button>
+      <label id="control-label" hidden>Control arm <select id="control"></select></label>
+      <p class="note">Columns: time, event (1 happened, 0 censored), arm. The file goes only to the server on this computer, which keeps nothing.</p>
+    </div>
+    <div id="verdict" hidden>
+      <p class="headline" id="verdict-text"></p>
+      <p id="verdict-more"></p>
+    </div>
+  </section>
+  <div class="columns" data-panel="design trial errors" id="work">
+    <aside>
+      <h2 id="settings-title">Assumptions</h2>
+      <label class="wide" data-panel="design errors">Start from <select id="preset"></select></label>
+      <div id="sliders"></div>
+      <p class="note" id="settings-note"></p>
+      <div class="row tools">
+        <button id="save">Save settings</button>
+        <label class="file">Open settings<input type="file" id="open" accept=".json"></label>
+      </div>
+    </aside>
+    <div class="results" data-panel="design trial">
+      <p class="headline" data-panel="design" id="headline">&nbsp;</p>
+      <p class="sub" data-panel="design" id="sub">&nbsp;</p>
+      <figure>
+        <figcaption><h3 id="hazard-title">Smoothed hazards</h3>
+          <div class="row"><button id="one" aria-pressed="false">Show single trials</button><button id="next" hidden>Next trial</button></div></figcaption>
+        <div class="legend" id="hazard-legend"></div>
+        <svg id="hazards" role="img" aria-label="Hazard over time for both arms"></svg>
+        <p class="note" id="hazard-note"></p>
+      </figure>
+      <figure>
+        <figcaption><h3>How far can the curves be trusted?</h3></figcaption>
+        <p class="note">Share of trials whose curves cross while at least this many patients are at risk in both arms. The smoother itself stops at 10.</p>
+        <svg id="trusted" role="img" aria-label="Crossing rate by the smallest number at risk"></svg>
+      </figure>
+      <div class="row tools"><button data-export="csv">Results as CSV</button><button data-export="json">Results as JSON</button><button data-export="svg">Chart as SVG</button><button data-export="png">Chart as PNG</button><span class="note" id="speed"></span></div>
+      <details><summary>Numbers of the chart</summary><div id="numbers"></div></details>
+    </div>
+    <div class="results" data-panel="errors" hidden>
+      <p class="sub" id="errors-text"></p>
+      <figure><figcaption><h3>Mean error by patients at risk</h3></figcaption><svg id="by-risk" role="img" aria-label="Mean absolute error by number at risk"></svg></figure>
+      <figure><figcaption><h3>Mean error by time</h3></figcaption><svg id="by-time" role="img" aria-label="Mean absolute error by time"></svg></figure>
+      <div class="row tools"><button data-export="errors">Both tables as CSV</button></div>
+      <details open><summary>Tables</summary><div class="two"><div id="risk-table"></div><div id="time-table"></div></div></details>
+    </div>
+  </div>
+  <article data-panel="validation" hidden>
+    <h2>Validation against R</h2>
+    <p>The smoother was written anew from the paper of Müller and Wang (1994) and the manual of <code>muhaz</code>, and then compared with <code>muhaz</code> 1.2.6.5 in R 4.1.2 with its default settings. The tests in the repository repeat every comparison.</p>
+    <table>
+      <thead><tr><th>What</th><th>R</th><th>Here</th></tr></thead>
+      <tbody>
+        <tr><td>Bandwidths chosen in 36 data sets of 100 to 1,000 patients</td><td>1,836</td><td>1,836 identical</td></tr>
+        <tr><td>Do the curves cross? 400 trials, 300 patients per arm, the same data</td><td>146 cross</td><td>the same 146</td></tr>
+        <tr><td>Crossing rate, hazard ratio 0.7, 300 per arm</td><td>40.6 % of 4,000</td><td>40.5 % of 60,000</td></tr>
+        <tr><td>Crossing rate, hazard ratio 0.7, 1,000 per arm</td><td>41.6 % of 4,000</td><td>42.3 % of 60,000</td></tr>
+        <tr><td>Tables of mean errors by time and number at risk</td><td>112 rows</td><td>111 within sampling error</td></tr>
+        <tr><td>Weibull fit with proportional hazards, 50 trials (<code>survreg</code>)</td><td>shape, scale, ratio</td><td>equal to 5 digits</td></tr>
+        <tr><td>GPU against CPU, 6,144 trials</td><td></td><td>the same answer in every trial</td></tr>
+      </tbody>
+    </table>
+    <h3>Known differences</h3>
+    <ul>
+      <li><b>Rounding at time 0.</b> <code>muhaz</code> can end an integral a hair below time 0, by rounding, and then uses the formula of the other edge. For your own data we do the same. Simulated trials end at 0 exactly, so that every device gives the same answer. This changes the crossing rate by 0.1 to 0.3 percentage points.</li>
+      <li><b>Rare last digits.</b> In 9 of 600 trials from a mixture of two Weibulls, one of the 51 bandwidths differed, and the hazard by at most 0.004.</li>
+      <li><b>Extreme last points.</b> In rare trials the bandwidth of <code>muhaz</code> shrinks to almost 0 at the end of the curve, and the hazard there becomes 100 or more. We return the same values. The mean error for the last patients at risk in the mixture is therefore not a stable number, and is the one row left out above.</li>
+      <li><b>One smoother only.</b> The study of AstraZeneca also uses <code>bshazard</code>, which is not here. In our runs of R, its curves crossed in 31.4 % (300 per arm) and 25.5 % (1,000 per arm) of the trials.</li>
+    </ul>
+    <h3>What it is not</h3>
+    <p>A tool to explore and plan, not a validated system for submissions or medical decisions. An independent project, based on the <a href="https://github.com/AstraZeneca/smoothed-hazard-simulation-external">published code</a> of AstraZeneca, and neither made nor endorsed by AstraZeneca.</p>
+  </article>
+  <article data-panel="use" hidden>
+    <h2>Use it from R</h2>
+    <p>Everything on these pages comes from two addresses, so a script can do the same. The answer also holds the settings, and the same settings give the same trials.</p>
+    <pre id="r-code"></pre>
+    <div class="row tools"><button id="copy">Copy</button><span class="note">The example uses the settings chosen on the first page.</span></div>
+    <p>All fields are described in <a href="/openapi">the OpenAPI document</a>.</p>
+    <h3>What runs on the GPU</h3>
+    <p>Kernels are plain Java methods. TornadoVM compiles them for the GPU while the program runs; without a GPU, the Vector API of Java does the work on all cores.</p>
+    <pre id="code"></pre>
+  </article>
+</main>
+<footer>Simulated patients, except in a file that you open. Independent project, not affiliated with AstraZeneca. Not for medical decisions.</footer>
+<div id="tip" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

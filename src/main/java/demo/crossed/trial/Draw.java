@@ -35,7 +35,7 @@ final class Draw {
             k1 += 0xBB67AE85;
         }
         int at = arm * EACH;
-        boolean second = share(c2) < design.get(at + 2);
+        boolean second = patient < design.get(at + 2); // so many patients exactly, as in AstraZeneca's study
         float shape = second ? design.get(at + 3) : design.get(at);
         float scale = second ? design.get(at + 4) : design.get(at + 1);
         float event = weibull(share(c0), shape, scale);
