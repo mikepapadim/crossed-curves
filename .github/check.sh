@@ -8,12 +8,14 @@ log=$(mktemp)
 "$@" >"$log" 2>&1 &
 pid=$!
 trap 'kill $pid 2>/dev/null || true; grep -v "was removed and is ignored" "$log" | tail -60' EXIT
-# run.sh may start the app twice: once to record the AOT cache, then with it. Wait for one that stays.
-stable=0
+# run.sh may start the app twice: once to record the AOT cache, then with it. The recording one answers too, and on a
+# slow machine it answers for several seconds, so waiting for a steady answer is not enough: wait for the one that
+# carries the cache. Only a run told to skip the cache (--plain) is allowed to answer without it.
+want='"aotCache":true'
+case " $* " in *' --plain '*) want='"ready":true' ;; esac
 for _ in $(seq 600); do
     status=$(curl -s "http://127.0.0.1:$PORT/api/status" || true)
-    case "$status" in *'"ready":true'*) stable=$((stable + 1)) ;; *) stable=0 ;; esac
-    [ $stable -ge 3 ] && break
+    case "$status" in *"$want"*'"ready":true'* | *'"ready":true'*"$want"*) break ;; esac
     case "$status" in *'"problem":""'* | '' | *'"ready":true'*) ;; *) break ;; esac
     kill -0 $pid 2>/dev/null || break
     sleep 1
