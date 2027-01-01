@@ -255,7 +255,11 @@ public class LabApi {
         var asked = new ArrayList<Double>();
         if (values != null && !values.isBlank()) {
             for (String each : values.split(",")) {
-                asked.add(Double.parseDouble(each.trim()));
+                try {
+                    asked.add(Double.parseDouble(each.trim()));
+                } catch (NumberFormatException notANumber) {
+                    throw new IllegalArgumentException("The settings are numbers separated by commas, as in values=1,0.8,0.6; \"" + each.trim() + "\" is not a number");
+                }
             }
         } else if (from != null && to != null) {
             int many = steps == null ? 5 : steps;
@@ -270,6 +274,11 @@ public class LabApi {
         }
         if (asked.isEmpty() || asked.size() > 12) {
             throw new IllegalArgumentException("Between 1 and 12 settings at a time");
+        }
+        for (double each : asked) {
+            if (!Double.isFinite(each)) {
+                throw new IllegalArgumentException("Every setting must be a number; " + each + " is not");
+            }
         }
         int trials = Request.or(r.trials(), 1000);
         if (trials < 1 || (long) trials * asked.size() > 200_000) {

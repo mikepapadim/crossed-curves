@@ -52,6 +52,16 @@ assert found == sorted(found), found
 assert all(p['low'] <= p['rate'] <= p['high'] for p in swept['points'])
 assert rates[0] > .9 and found[0] < .1  # no benefit: nearly all cross, the test rightly finds almost nothing
 
+# a sweep that cannot be run says why
+for query, wanted in (('sweep?over=hazardRatio&values=abc', 'not a number'), ('sweep?over=nonsense&values=0.8', 'Sweep over'), ('sweep?over=hazardRatio', 'Give values')):
+    try:
+        post(query, json.dumps({'patients': 300, 'trials': 500}))
+        raise SystemExit(f'{query} was accepted')
+    except urllib.error.HTTPError as trouble:
+        why = json.load(trouble)['problem']
+        assert wanted in why, (query, why)
+print('a sweep that cannot be run says why')
+
 table = open_it(base + 'example').read().decode()
 mine = post('trial', table, 'text/csv')
 settings = {k: v for k, v in mine['settings'].items() if v is not None} | {'trials': 10000}
