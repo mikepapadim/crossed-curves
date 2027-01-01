@@ -75,7 +75,7 @@ Intel Core i9-14900 and NVIDIA RTX 3070 (PCIe link at Gen 1), after warming up. 
 
 [Quarkus](https://quarkus.io) serves the page and the REST API. The kernels are plain Java methods, which [TornadoVM](https://github.com/beehive-lab/TornadoVM) compiles for the GPU while the program runs, as operators of [jitNN](https://github.com/beestream-ai/jitNN). Without a GPU, all cores do the work, and the Vector API speeds up the kernel smoother. Every patient has their own random numbers, drawn from seed, trial, arm and number, so a trial does not depend on the order. A GPU can stop without an error, so each batch must show that it was finished, or it is repeated. GPU and CPU round differently in the last digit: of 10,000 trials, the number that cross differs by 0 to 2.
 
-`DEVICE=cpu` turns the GPU off, `PORT` changes the port. `./run.sh` records a Leyden AOT cache the first time and starts faster after that. On Macs with Apple silicon it uses the GPU through Metal: every change is tested on a virtual M1 of GitHub, with the same results. Nobody has tried it on a Mac of their own yet; [MAC_TESTING.md](MAC_TESTING.md) says what to look at.
+`DEVICE=cpu` turns the GPU off, `PORT` changes the port. `./run.sh` records a Leyden AOT cache the first time and starts faster after that. On Macs with Apple silicon it uses the GPU through Metal: every change is tested on a virtual M1 of GitHub, with the same results apart from rounding. Nobody has tried it on a Mac of their own yet; [MAC_TESTING.md](MAC_TESTING.md) says what to look at.
 
 ## An experiment that is not in the app
 
