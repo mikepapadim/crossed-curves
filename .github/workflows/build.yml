@@ -2,8 +2,14 @@ name: build
 on:
   push:
     branches: [main, mac]
+    # a change to prose cannot break a build, and every push spends one of this account's scarce macOS runner slots
+    paths-ignore: ['**.md', 'LICENSE', 'NOTICE']
   pull_request:
   workflow_dispatch:
+  schedule:
+    # the Mac jobs are cancelled by GitHub after waiting a quarter of an hour for a runner, which on a busy evening
+    # is every time; a nightly run asks again when the runners are quiet
+    - cron: '17 3 * * *'
 permissions:
   contents: read
 # Only the newest push to a branch is worth a scarce macOS runner; older runs of the same branch stand down.
