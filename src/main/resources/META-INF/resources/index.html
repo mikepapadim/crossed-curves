@@ -80,7 +80,13 @@
         <div id="power"></div>
         <p class="note" id="power-note"></p>
       </figure>
-      <div class="row tools"><button data-export="csv">Results as CSV</button><button data-export="json">Results as JSON</button><button data-export="svg">Chart as SVG</button><button data-export="png">Chart as PNG</button><span class="note" id="speed"></span></div>
+      <figure data-panel="design">
+        <figcaption><h3>Patients against hazard ratio</h3>
+          <div class="row"><select id="map-what" aria-label="What the map shows"><option value="cross">Curves cross</option><option value="cross50">Curves cross with 50 or more at risk</option><option value="logRank">Log-rank test finds the benefit</option><option value="mean">Restricted mean time finds the benefit</option></select><button id="map-go">Draw the map</button><button id="map-csv" hidden>As CSV</button></div></figcaption>
+        <p class="note" id="map-note">Share of 1,000 simulated trials in each cell, with the other assumptions on the left.</p>
+        <svg id="map" role="img" aria-label="Share of trials by patients per arm and hazard ratio"></svg>
+      </figure>
+      <div class="row tools"><button id="report">Report to keep or print</button><button data-export="csv">Results as CSV</button><button data-export="json">Results as JSON</button><button data-export="svg">Chart as SVG</button><button data-export="png">Chart as PNG</button><span class="note" id="speed"></span></div>
       <details><summary>Numbers of the chart</summary><div id="numbers"></div></details>
     </div>
     <div class="results" data-panel="errors" hidden>

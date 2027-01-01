@@ -3,7 +3,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>demo</groupId>
     <artifactId>crossed-curves</artifactId>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <name>Crossed Curves: do smoothed hazards cross by chance? In Java on the GPU</name>
 
     <properties>

@@ -36,7 +36,7 @@ import org.jboss.resteasy.reactive.server.ServerExceptionMapper;
 @Path("/api")
 public class LabApi {
 
-    public record Status(boolean ready, String problem, String device, String version, int java, long startMillis, boolean aotCache) {
+    public record Status(boolean ready, String problem, String device, String release, String version, int java, long startMillis, boolean aotCache) {
     }
 
     /**
@@ -129,6 +129,7 @@ public class LabApi {
     public record Problem(String problem) {
     }
 
+    static final String RELEASE = "1.1.0";
     private static volatile long startMillis;
 
     @Inject
@@ -152,7 +153,7 @@ public class LabApi {
     @Path("/status")
     @Operation(summary = "Whether the simulation is ready, and on which device it runs")
     public Status status() {
-        return new Status(lab.ready(), lab.problem(), lab.device(), version(), Runtime.version().feature(), startMillis, Start.AOT_CACHE);
+        return new Status(lab.ready(), lab.problem(), lab.device(), RELEASE, version(), Runtime.version().feature(), startMillis, Start.AOT_CACHE);
     }
 
     @POST

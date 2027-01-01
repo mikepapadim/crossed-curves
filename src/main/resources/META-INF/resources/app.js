@@ -246,6 +246,67 @@ async function drawPower() {
     $('power').classList.remove('stale');
   } catch (e) { $('power').replaceChildren(); $('power-note').textContent = e.message; }
 }
+/* The map: one cell after another, so that the page stays quick and the map fills while one looks. */
+const MAP_PATIENTS = [100, 150, 200, 300, 400, 600, 800, 1200], MAP_RATIOS = [.5, .55, .6, .65, .7, .75, .8, .85, .9];
+let map = null, mapping = 0;
+async function makeMap() {
+  const mine = ++mapping, base = {...settings}, trials = 1000;
+  delete base.treatedPatients;
+  map = {cells: new Map(), base, smoother};
+  $('map-go').textContent = 'Stop';
+  try {
+    for (const ratio of MAP_RATIOS) for (const patients of MAP_PATIENTS) {
+      const s = {...base, patients, hazardRatio: ratio, trials};
+      const r = await post('/api/simulate', JSON.stringify({...s, smoother})), p = await post('/api/power', JSON.stringify(s));
+      if (mine !== mapping) return;
+      map.cells.set(`${patients} ${ratio}`, {patients, ratio, cross: r.rate, cross50: r.trusted.find(t => t.atRisk >= 50)?.rate, logRank: p.logRank, mean: p.mean, events: p.events});
+      drawMap();
+    }
+    $('map-csv').hidden = false;
+  } catch (e) { problem(e.message); }
+  $('map-go').textContent = 'Draw the map';
+}
+function stopMap() { mapping++; map = null; $('map').replaceChildren(); $('map').removeAttribute('viewBox'); $('map-go').textContent = 'Draw the map'; $('map-csv').hidden = true; }
+function drawMap() {
+  if (!map) return;
+  const svg = $('map'), what = $('map-what').value, left = 62, top = 8, w = (900 - left - 18) / MAP_PATIENTS.length, h = 30, bottom = top + h * MAP_RATIOS.length;
+  svg.replaceChildren();
+  svg.setAttribute('viewBox', `0 0 900 ${bottom + 48}`);
+  MAP_PATIENTS.forEach((n, i) => shape(svg, 'text', {x: left + w * (i + .5), y: bottom + 18, 'text-anchor': 'middle', fill: DIM}, n));
+  shape(svg, 'text', {x: left + w * MAP_PATIENTS.length / 2, y: bottom + 40, 'text-anchor': 'middle', fill: DIM}, 'Patients per arm');
+  MAP_RATIOS.forEach((r, j) => shape(svg, 'text', {x: left - 8, y: top + h * (j + .5) + 4, 'text-anchor': 'end', fill: DIM}, r.toFixed(2)));
+  shape(svg, 'text', {x: 12, y: (top + bottom) / 2, 'text-anchor': 'middle', transform: `rotate(-90 12 ${(top + bottom) / 2})`, fill: DIM}, map.base.changeAt ? 'Hazard ratio after the change' : 'Hazard ratio');
+  for (const c of map.cells.values()) {
+    const v = c[what];
+    if (v === undefined) continue;
+    const x = left + w * MAP_PATIENTS.indexOf(c.patients), y = top + h * MAP_RATIOS.indexOf(c.ratio), mix = [[240, 245, 251], [24, 79, 149]].reduce((a, b) => a.map((k, i) => Math.round(k + (b[i] - k) * v)));
+    const cell = shape(svg, 'rect', {x: x + 1, y: y + 1, width: w - 2, height: h - 2, rx: 3, fill: `rgb(${mix})`});
+    shape(svg, 'text', {x: x + w / 2, y: y + h / 2 + 5, 'text-anchor': 'middle', style: `fill:${v > .7 ? '#fff' : '#191c20'};pointer-events:none`}, percent(v));
+    cell.addEventListener('pointermove', e => tip(e, `${c.patients} per arm, hazard ratio ${c.ratio}`, [[BLUE, percent(c.cross, 1), 'cross'], ...(c.cross50 === undefined ? [] : [[BLUE, percent(c.cross50, 1), 'cross with 50 or more at risk']]), [BLUE, percent(c.logRank, 1), 'log-rank test finds it'], [BLUE, percent(c.mean, 1), 'restricted mean time finds it'], [BLUE, Math.round(c.events), 'events']]));
+    cell.addEventListener('pointerleave', () => { $('tip').hidden = true; });
+  }
+}
+
+/* A page of its own with everything that is needed to understand and repeat the result. */
+async function report() {
+  const s = await (await fetch('/api/status')).json(), own = view === 'trial', page = document.implementation.createHTMLDocument('Crossed Curves report'), body = page.body, add = (name, text) => { const e = page.createElement(name); if (text !== undefined) e.textContent = text; body.append(e); return e; };
+  const meta = page.createElement('meta'); meta.setAttribute('charset', 'utf-8'); page.head.prepend(meta);
+  const style = page.createElement('style');
+  style.textContent = 'body{max-width:900px;margin:30px auto;padding:0 20px;font:15px/1.5 system-ui,"Segoe UI",sans-serif;color:#191c20}h1{font-size:24px}h2{font-size:18px;margin:28px 0 8px;break-after:avoid}svg{width:100%;height:auto;break-inside:avoid}svg text{font:13px system-ui,"Segoe UI",sans-serif;fill:#59616b}table{border-collapse:collapse;font-size:14px}th,td{padding:3px 14px 3px 0;text-align:left;border-bottom:1px solid #d9dde3}.n{text-align:right}.legend{display:flex;gap:20px;font-size:14px}.legend i{display:inline-block;width:22px;margin-right:7px;vertical-align:middle}.stale{opacity:1}pre{white-space:pre-wrap;font-size:12px;background:#f6f7f9;padding:10px}small{color:#59616b}';
+  page.head.append(style);
+  const copy = (...ids) => ids.forEach(id => { const c = $(id).cloneNode(true); c.removeAttribute('id'); c.querySelectorAll('[visibility=hidden]').forEach(e => e.remove()); body.append(page.importNode(c, true)); });
+  add('h1', own ? $('verdict-text').textContent : $('headline').textContent);
+  add('p', own ? $('verdict-more').textContent : $('sub').textContent);
+  add('h2', $('hazard-title').textContent); copy('hazard-legend', 'hazards');
+  if (own) { add('p', `${$('read-note').textContent} ${$('settings-note').textContent}`); add('h2', $('classic-title').textContent); copy('classic-legend', 'classic'); add('h2', 'The usual numbers'); copy('classic-table', 'classic-words'); }
+  add('h2', 'How far can the curves be trusted?'); add('p', 'Share of simulated trials whose curves cross while at least this many patients are at risk in both arms.'); copy('trusted');
+  if (!own && !$('power').classList.contains('stale')) { add('h2', 'What the usual tests would find'); copy('power', 'power-note'); }
+  if (!own && map && map.cells.size === MAP_PATIENTS.length * MAP_RATIOS.length) { add('h2', `Patients against hazard ratio: ${$('map-what').selectedOptions[0].textContent.toLowerCase()}`); copy('map'); }
+  add('h2', 'Settings, to repeat it'); add('p', `Smoother: as ${smoother}. ${result.trials.toLocaleString('en')} trials with seed ${result.settings.seed ?? 1} on the ${result.device}. Crossed Curves ${s.release}, ${new Date().toISOString().slice(0, 10)}. Save this text as a .json file and open it with "Open settings".`);
+  add('pre', JSON.stringify({...settings, trials: result.trials, smoother}, null, 1));
+  const end = add('p'); end.append(Object.assign(page.createElement('small'), {textContent: 'For research and exploration, not a validated system for regulatory submissions or medical decisions. Crossed Curves is an independent project, not affiliated with AstraZeneca. https://github.com/mikepapadim/crossed-curves'}));
+  save('crossed-curves-report.html', '<!doctype html>\n' + page.documentElement.outerHTML, 'text/html');
+}
 async function post(address, body, type = 'application/json') {
   const answer = await fetch(address, {method: 'POST', headers: {'Content-Type': type}, body}), value = await answer.json().catch(() => ({}));
   if (!answer.ok) throw new Error(value.problem || 'The server could not do that');
@@ -266,7 +327,7 @@ async function run(trials) {
   if (wanted) run(1000);
   else if (trials < 10000) timer = setTimeout(() => run(10000), 350); // first fast, then exact
 }
-function change() { clearTimeout(timer); $('power').classList.add('stale'); writeR(); run(1000); }
+function change() { clearTimeout(timer); stopMap(); $('power').classList.add('stale'); writeR(); run(1000); }
 
 function sliders() {
   $('sliders').replaceChildren(...FIELDS.filter(([k]) => settings[k] !== undefined && !(settings.second > 0 && (k === 'hazardRatio' || k === 'shape' || k === 'scale')) && !(view === 'errors' && k === 'hazardRatio')).map(([key, name, low, high, step]) => {
@@ -392,6 +453,10 @@ $('open').onchange = async e => {
   } catch { problem('This file does not hold settings'); }
   e.target.value = '';
 };
+$('map-go').onclick = () => $('map-go').textContent === 'Stop' ? stopMap() : makeMap();
+$('map-what').onchange = drawMap;
+$('map-csv').onclick = () => save('map.csv', csv([['patients', 'hazard_ratio', 'curves_cross', 'cross_with_50_at_risk', 'log_rank', 'restricted_mean', 'events'], ...[...map.cells.values()].map(c => [c.patients, c.ratio, c.cross, c.cross50, c.logRank, c.mean, c.events])]), 'text/csv');
+$('report').onclick = () => result && report().catch(e => problem(e.message));
 $('copy').onclick = () => navigator.clipboard.writeText($('r-code').textContent);
 
 (async function start() {

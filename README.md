@@ -34,8 +34,9 @@ Then open http://localhost:8109.
 - **Plan a trial.** Choose patients, hazard ratio, event times and censoring, and see how often the curves will cross by chance. The ratio can also change once: an effect that starts late, fades or reverses. You see what the log-rank test, the restricted mean time and the test of proportional hazards would find.
 - **How far can the curves be trusted?** Most chance crossings come from the end, where few patients are left. With 300 patients per arm and a hazard ratio of 0.7, 41 % of the trials cross to the end of the curves, 18 % while at least 30 patients are at risk, and 11 % while at least 50 are.
 - **Errors of the smoother**, by time and by patients at risk, as in the study.
+- **Patients against hazard ratio:** a map of 72 designs, with the share of trials that cross, or in which a test finds the benefit.
 
-A result can be saved as CSV, JSON, SVG or PNG. Settings and seed can be saved too, and give the same trials again.
+A result can be saved as a report to print, or as CSV, JSON, SVG or PNG. Settings and seed can be saved too, and give the same trials again.
 
 ## Use it from R
 
@@ -72,9 +73,9 @@ Intel Core i9-14900 and NVIDIA RTX 3070 (PCIe link at Gen 1), after warming up. 
 
 ## How it works
 
-[Quarkus](https://quarkus.io) serves the page and the REST API. The kernels are plain Java methods, which [TornadoVM](https://github.com/beehive-lab/TornadoVM) compiles for the GPU while the program runs, as operators of [jitNN](https://github.com/beestream-ai/jitNN). Without a GPU, all cores do the work, and the Vector API speeds up the kernel smoother. Every patient has their own random numbers, drawn from seed, trial, arm and number, so a trial does not depend on the order. GPU and CPU round differently in the last digit: of 10,000 trials, the number that cross differs by 0 to 2.
+[Quarkus](https://quarkus.io) serves the page and the REST API. The kernels are plain Java methods, which [TornadoVM](https://github.com/beehive-lab/TornadoVM) compiles for the GPU while the program runs, as operators of [jitNN](https://github.com/beestream-ai/jitNN). Without a GPU, all cores do the work, and the Vector API speeds up the kernel smoother. Every patient has their own random numbers, drawn from seed, trial, arm and number, so a trial does not depend on the order. A GPU can stop without an error, so each batch must show that it was finished, or it is repeated. GPU and CPU round differently in the last digit: of 10,000 trials, the number that cross differs by 0 to 2.
 
-`DEVICE=cpu` turns the GPU off, `PORT` changes the port. `./run.sh` records a Leyden AOT cache the first time and starts faster after that. On a Mac nobody has tried it yet: see [MAC_TESTING.md](MAC_TESTING.md).
+`DEVICE=cpu` turns the GPU off, `PORT` changes the port. `./run.sh` records a Leyden AOT cache the first time and starts faster after that. On Macs with Apple silicon it uses the GPU through Metal: every change is tested on a virtual M1 of GitHub, with the same results. Nobody has tried it on a Mac of their own yet; [MAC_TESTING.md](MAC_TESTING.md) says what to look at.
 
 ## An experiment that is not in the app
 
