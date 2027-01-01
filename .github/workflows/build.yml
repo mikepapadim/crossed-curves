@@ -9,7 +9,9 @@ permissions:
 # Only the newest push to a branch is worth a scarce macOS runner; older runs of the same branch stand down.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # a Mac runner can queue for a quarter of an hour, and a second push while it waits used to cancel it before it
+  # ever started; on main every run finishes, so the Mac jobs are actually reported
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   test:
     strategy:
