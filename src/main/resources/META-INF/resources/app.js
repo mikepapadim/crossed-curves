@@ -2,13 +2,14 @@
 const $ = id => document.getElementById(id);
 const BLUE = '#2a78d6', ORANGE = '#eb6834', DIM = '#59616b';
 const FIELDS = [
-  ['patients', 'Patients per arm', 20, 2000, 10], ['hazardRatio', 'Hazard ratio', .3, 1.5, .01], ['shape', 'Shape of the event times', .4, 3, .05], ['scale', 'Scale of the event times', 5, 200, 1],
+  ['patients', 'Patients per arm', 20, 2000, 10], ['earlyRatio', 'Hazard ratio at first', .3, 3, .01], ['changeAt', 'Time when the ratio changes', 1, 100, 1], ['hazardRatio', 'Hazard ratio', .3, 1.5, .01], ['shape', 'Shape of the event times', .4, 3, .05], ['scale', 'Scale of the event times', 5, 200, 1],
   ['censoringShape', 'Shape of the censoring', .5, 6, .1], ['censoringScale', 'Scale of the censoring', 10, 400, 1], ['followUp', 'End of follow-up', 10, 1000, 5]];
 const STUDY = {patients: 1000, hazardRatio: .7, shape: 1, scale: 40, censoringShape: 3, censoringScale: 80, followUp: 1000, step: .1, seed: 1, interval: 6};
 const PRESETS = [
   ['Two arms, 1,000 patients each', {}], ['Two arms, 300 patients each', {patients: 300}], ['No effect, 1,000 patients each', {hazardRatio: 1}],
+  ['Effect that starts late', {patients: 300, earlyRatio: 1, changeAt: 12, hazardRatio: .6}], ['Hazards that truly cross', {patients: 300, earlyRatio: 1.6, changeAt: 15, hazardRatio: .5}],
   ['Mixture of two Weibulls', {hazardRatio: 1, shape: 1.6, second: .5, shape2: 3.5, scale2: 20}]];
-let smoother = 'muhaz', view = 'design', settings = {...STUDY}, planned = settings, trial = null, trialText = '', trialSettings = null, result = null, single = -1, asked = 0, timer = 0;
+let smoother = 'muhaz', from = 'weibull', view = 'design', settings = {...STUDY}, planned = settings, trial = null, trialText = '', trialSettings = null, result = null, classic = 'km', single = -1, asked = 0, timer = 0;
 
 function el(name, attributes = {}, text) {
   const e = document.createElement(name);
@@ -30,9 +31,11 @@ function ticks(most, about = 6) {
   return Array.from({length: Math.floor(most / step + 1e-6) + 1}, (_, i) => i * step);
 }
 
+const chance = p => p < .001 ? 'less than 0.001' : p.toFixed(p < .1 ? 3 : 2);
+
 /* An empty plot with axes; x and y turn values into places. */
-function plot(svg, {xMost, yMost, xName, yName, height = 330, yText = short, xTicks}) {
-  const width = 900, left = 62, right = 18, top = 26, bottom = 44;
+function plot(svg, {xMost, yMost, xName, yName, height = 330, yText = short, xTicks, xText = short, room = 0}) {
+  const width = 900, left = 62, right = 18, top = 26, bottom = 44 + room;
   svg.replaceChildren();
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
   const x = v => left + v / xMost * (width - left - right), y = v => height - bottom - v / yMost * (height - top - bottom);
@@ -40,8 +43,8 @@ function plot(svg, {xMost, yMost, xName, yName, height = 330, yText = short, xTi
     shape(svg, 'line', {x1: left, x2: width - right, y1: y(t), y2: y(t), stroke: t ? '#eceff2' : '#aeb6c0'});
     shape(svg, 'text', {x: left - 8, y: y(t) + 4, 'text-anchor': 'end', fill: DIM}, yText(t));
   }
-  for (const t of xTicks || ticks(xMost, 9)) shape(svg, 'text', {x: x(t), y: height - bottom + 19, 'text-anchor': 'middle', fill: DIM}, short(t));
-  shape(svg, 'text', {x: (left + width - right) / 2, y: height - 6, 'text-anchor': 'middle', fill: DIM}, xName);
+  for (const t of xTicks || ticks(xMost, 9)) shape(svg, 'text', {x: x(t), y: height - bottom + 19, 'text-anchor': 'middle', fill: DIM}, xText(t));
+  shape(svg, 'text', {x: (left + width - right) / 2, y: height - bottom + 38, 'text-anchor': 'middle', fill: DIM}, xName);
   shape(svg, 'text', {x: 4, y: 13, fill: DIM}, yName);
   const clip = 'clip-' + svg.id, defs = shape(svg, 'defs', {}), box = shape(defs, 'clipPath', {id: clip});
   shape(box, 'rect', {x: left, y: top - 4, width: width - left - right, height: height - top - bottom + 4});
@@ -129,6 +132,45 @@ function drawHazards() {
     return {x: t, title: 'Time ' + short(t), rows};
   });
 }
+/* Kaplan-Meier with the numbers at risk, or log(-log) against the logarithm of time: parallel lines if the hazards are proportional. */
+function drawClassic() {
+  const c = trial.classic, colors = [BLUE, ORANGE], km = classic === 'km', svg = $('classic');
+  const most = Math.max(...c.arms.map(a => a.seen.at(-1)));
+  $('classic-title').textContent = km ? 'Kaplan-Meier curves' : 'Logarithm of the cumulative hazard';
+  $('km').setAttribute('aria-pressed', km); $('loglog').setAttribute('aria-pressed', !km);
+  $('classic-legend').replaceChildren(...c.arms.map((_, i) => { const span = el('span'), key = el('i'); key.style.cssText = `border-top:3px solid ${colors[i]}`; span.append(key, trial.arms[i]); return span; }));
+  if (km) {
+    const p = plot(svg, {xMost: most, yMost: 1, xName: 'Time', yName: 'Share without an event', height: 400, yText: v => percent(v), room: 54});
+    const risk = (arm, t) => { const s = c.arms[arm].seen; let low = 0, high = s.length; while (low < high) { const m = (low + high) >> 1; s[m] < t ? low = m + 1 : high = m; } return s.length - low; };
+    const alive = (arm, t) => { const a = c.arms[arm]; let v = 1; for (let i = 0; i < a.time.length && a.time[i] <= t; i++) v = a.alive[i]; return v; };
+    c.arms.forEach((a, i) => {
+      const points = [[0, 1]];
+      a.time.forEach((t, k) => points.push([t, points.at(-1)[1]], [t, a.alive[k]]));
+      points.push([a.seen.at(-1), points.at(-1)[1]]);
+      line(p, points, colors[i]);
+      shape(svg, 'rect', {x: 4, y: 362 + 19 * i, width: 12, height: 3, fill: colors[i]});
+      for (const t of ticks(most, 9)) shape(svg, 'text', {x: p.x(t), y: 368 + 19 * i, 'text-anchor': 'middle', fill: DIM}, risk(i, t));
+    });
+    $('classic-note').textContent = 'Below the axis: patients still at risk in each arm.';
+    hover(p, at => at < 0 || at > most ? null : {x: at, title: 'Time ' + short(at), rows: c.arms.map((_, i) => [colors[i], percent(alive(i, at), 1), `${trial.arms[i]}, ${risk(i, at)} at risk`])});
+  } else {
+    const lines = c.arms.map(a => a.time.map((t, k) => [Math.log(t), Math.log(-Math.log(a.alive[k]))]).filter(q => q.every(Number.isFinite))), all = lines.flat();
+    const x0 = Math.min(...all.map(q => q[0])), y0 = Math.floor(Math.min(...all.map(q => q[1]))), y1 = Math.max(...all.map(q => q[1]));
+    const p = plot(svg, {xMost: Math.log(most) - x0, yMost: Math.max(.5, y1 - y0) * 1.04, xName: 'Time, on a logarithmic scale', yName: 'log(-log(share without an event))', height: 346, yText: v => short(+(v + y0).toFixed(2)),
+      xTicks: [1, 2, 5].flatMap(m => [-3, -2, -1, 0, 1, 2, 3, 4].map(e => m * 10 ** e)).filter(t => Math.log(t) >= x0 && t <= most).sort((a, b) => a - b).map(t => Math.log(t) - x0), xText: v => short(Math.exp(v + x0))});
+    lines.forEach((points, i) => line(p, points.flatMap((q, k) => k ? [[q[0] - x0, points[k - 1][1] - y0], [q[0] - x0, q[1] - y0]] : [[q[0] - x0, q[1] - y0]]), colors[i]));
+    $('classic-note').textContent = 'With proportional hazards, the distance between the lines stays the same, apart from chance. The first few events make large steps.';
+  }
+  const range = (a, b, c) => `${short(a)} (${short(b)} to ${short(c)})`, months = v => v === null ? 'not reached' : short(v);
+  $('classic-table').replaceChildren(table(['', 'Value', 'p'], [
+    ['Patients, events: ' + trial.arms[0], `${trial.patients[0]}, ${trial.events[0]}`, ''], ['Patients, events: ' + trial.arms[1], `${trial.patients[1]}, ${trial.events[1]}`, ''],
+    ['Median time: ' + trial.arms[0], months(c.arms[0].median), ''], ['Median time: ' + trial.arms[1], months(c.arms[1].median), ''],
+    ['Hazard ratio, Cox model (95 % interval)', range(c.ratio, c.low, c.high), ''], ['Log-rank test', '', chance(c.logRank)],
+    ['Test of proportional hazards (Grambsch and Therneau)', c.proportional < .05 ? c.slope > 0 ? 'the ratio grows with time' : 'the ratio falls with time' : '', chance(c.proportional)],
+    [`Gain in restricted mean time, up to ${short(c.until)} (95 % interval)`, range(c.gain, c.gainLow, c.gainHigh), chance(c.gainP)]]));
+  $('classic-words').textContent = (trial.crossed && c.proportional >= .05 ? 'The smoothed hazards cross, but the test finds no clear sign of a changing ratio. A large p is no proof of proportional hazards, as the test misses much in small trials.'
+    : c.proportional < .05 ? 'The test speaks against one ratio for all times. Then the hazard ratio of the Cox model is an average over time, and the restricted mean time is easier to interpret.' : 'The test finds no clear sign of a changing ratio. That is no proof that there is none.');
+}
 function drawTrusted() {
   const t = result.trusted.filter(a => a.atRisk <= 200), most = t.at(-1).atRisk, p = plot($('trusted'), {xMost: most, yMost: Math.max(.1, 1.1 * Math.max(...t.map(a => a.high))), xName: 'Smallest number of patients at risk in either arm', yName: 'Trials whose curves cross', height: 250, yText: v => percent(v)});
   shape(p.marks, 'path', {d: path([...t.map(a => [a.atRisk, a.high]), ...t.map(a => [a.atRisk, a.low]).reverse()], p) + 'Z', fill: '#1f5fae', opacity: .15});
@@ -168,10 +210,12 @@ function show() {
   drawTrusted();
   const s = result.settings, ratio = s.second > 0 ? 1 : s.hazardRatio;
   $('headline').textContent = `The curves cross in ${percent(result.rate, result.trials > 5000 ? 1 : 0)} of the trials`;
-  $('sub').textContent = `${ratio >= 1 ? 'A trial counts as crossed when the treated hazard reaches that of control; without a benefit, nearly all do.' : `The true hazard ratio is ${short(ratio)} at all times, so every crossing is chance.`} ${result.trials.toLocaleString('en')} simulated trials, 95 % interval ${percent(result.low, 1)} to ${percent(result.high, 1)}.`;
+  const why = s.changeAt ? `The true hazard ratio is ${short(s.earlyRatio ?? 1)} until time ${short(s.changeAt)}, then ${short(ratio)}, so a crossing need not be chance.`
+    : ratio >= 1 ? 'A trial counts as crossed when the treated hazard reaches that of control; without a benefit, nearly all do.' : `The true hazard ratio is ${short(ratio)} at all times, so every crossing is chance.`;
+  $('sub').textContent = `${why} ${result.trials.toLocaleString('en')} simulated trials, 95 % interval ${percent(result.low, 1)} to ${percent(result.high, 1)}.`;
   $('speed').textContent = `${result.trials.toLocaleString('en')} trials in ${result.seconds < 1 ? Math.round(result.seconds * 1000) + ' ms' : result.seconds.toFixed(1) + ' s'} on the ${result.device}`;
   $('numbers').replaceChildren(table(BANDS, bandRows().map(r => r.map(v => v === null ? '' : short(v)))));
-  if (view === 'trial' && trial) verdict();
+  if (view === 'trial' && trial) { verdict(); drawClassic(); }
 }
 function verdict() {
   const strong = result.asStrong / result.trials, of = `Of ${result.trials.toLocaleString('en')} simulated trials with the same assumptions and a hazard ratio that never changes,`;
@@ -185,7 +229,8 @@ function verdict() {
     $('verdict-more').textContent = `${of} ${percent(strong, 1)} cross at least as strongly. A crossing is strong if the treatment looks clearly better at some times and clearly worse at others, while many patients are at risk. ${limits}`;
   }
   const f = trial.fit;
-  $('settings-note').textContent = `Fitted to your trial: Weibull times with a hazard ratio of ${short(f.ratio)} (about ${short(f.low)} to ${short(f.high)}), and Weibull censoring. Change them to see how much the answer depends on them.`;
+  $('settings-note').textContent = trial.settings.starts ? `Fitted to your trial: a hazard that is constant in each of ${trial.settings.starts.length} steps, with a hazard ratio of ${short(trial.settings.hazardRatio)}, and Weibull censoring. So no shape is assumed for the hazards.`
+    : `Fitted to your trial: Weibull times with a hazard ratio of ${short(f.ratio)} (about ${short(f.low)} to ${short(f.high)}), and Weibull censoring. Change them to see how much the answer depends on them.`;
 }
 
 async function post(address, body, type = 'application/json') {
@@ -211,7 +256,8 @@ async function run(trials) {
 function change() { clearTimeout(timer); writeR(); run(1000); }
 
 function sliders() {
-  $('sliders').replaceChildren(...FIELDS.filter(([k]) => !(settings.second > 0 && (k === 'hazardRatio' || k === 'shape' || k === 'scale')) && !(view === 'errors' && k === 'hazardRatio')).map(([key, name, low, high, step]) => {
+  $('sliders').replaceChildren(...FIELDS.filter(([k]) => settings[k] !== undefined && !(settings.second > 0 && (k === 'hazardRatio' || k === 'shape' || k === 'scale')) && !(view === 'errors' && k === 'hazardRatio')).map(([key, name, low, high, step]) => {
+    if (key === 'hazardRatio' && settings.changeAt) name = 'Hazard ratio after that';
     const label = el('label', {}, name), value = settings[key], top = Math.max(high, value * 2), bottom = Math.min(low, value / 2);
     const slider = el('input', {type: 'range', min: bottom, max: top, step: value > high || value < low ? 'any' : step, 'aria-label': name}), number = el('input', {type: 'number', step: 'any', 'aria-label': name + ', as a number'});
     slider.value = value; number.value = +value.toPrecision(4);
@@ -234,17 +280,21 @@ function open(name) {
 }
 function press() { $('one').setAttribute('aria-pressed', single >= 0); $('next').hidden = single < 0; }
 
-async function check(text, control = '') {
+async function check(text, chosen = {}) {
   try {
-    trial = await post('/api/trial?' + new URLSearchParams({control, smoother}), text, 'text/csv');
-    trialText = text;
-    trialSettings = Object.fromEntries(Object.entries(trial.settings).filter(([k, v]) => v !== null && k !== 'smoother'));
+    const t = await post('/api/trial?' + new URLSearchParams({...chosen, smoother, hazards: from}), text, 'text/csv');
+    trial = t; trialText = text;
+    trialSettings = Object.fromEntries(Object.entries(t.settings).filter(([k, v]) => v !== null && k !== 'smoother'));
     problem('');
-    $('control').replaceChildren(...[...trial.arms].map(a => el('option', {value: a}, a)));
-    $('control-label').hidden = false;
+    const fill = (id, names, value) => { $(id).replaceChildren(...names.map(a => el('option', {value: a}, a))); $(id).value = value; };
+    fill('control', t.allArms, t.arms[0]); fill('treated', t.allArms, t.arms[1]); fill('endpoint', t.endpoints, t.endpoint);
+    $('endpoint-label').hidden = t.endpoints.length < 2;
+    $('choices').hidden = false;
+    $('read-note').textContent = t.note;
     open('trial');
   } catch (e) { problem(e.message); }
 }
+const chosen = () => ({control: $('control').value, treated: $('treated').value, endpoint: $('endpoint').value});
 function save(name, content, type) {
   const a = el('a', {download: name});
   a.href = URL.createObjectURL(content instanceof Blob ? content : new Blob([content], {type}));
@@ -272,7 +322,7 @@ const EXPORTS = {
   }};
 
 function writeR() {
-  const s = planned, fields = Object.entries(s).filter(([k, v]) => v !== undefined && !['curves', 'trials'].includes(k)).map(([k, v]) => `${k} = ${v}`).join(', ') + `, smoother = "${smoother}"`;
+  const s = planned, fields = Object.entries(s).filter(([k, v]) => v !== undefined && !['curves', 'trials'].includes(k)).map(([k, v]) => `${k} = ${Array.isArray(v) ? `c(${v})` : v}`).join(', ') + `, smoother = "${smoother}"`;
   $('r-code').textContent = `library(httr2)
 server <- "${location.origin}/api"
 
@@ -300,18 +350,25 @@ document.querySelectorAll('nav button').forEach(b => { b.onclick = () => open(b.
 document.querySelectorAll('[data-export]').forEach(b => { b.onclick = () => result && EXPORTS[b.dataset.export](); });
 PRESETS.forEach(([name], i) => $('preset').append(el('option', {value: i}, name)));
 $('preset').onchange = () => { planned = {...STUDY, ...PRESETS[$('preset').value][1]}; open(view); };
-$('smoother').onchange = () => { smoother = $('smoother').value; if (view === 'trial' && trial) check(trialText, trial.arms[0]); else { writeR(); open(view); } };
+$('smoother').onchange = () => { smoother = $('smoother').value; if (view === 'trial' && trial) check(trialText, chosen()); else { writeR(); open(view); } };
 $('one').onclick = () => { single = single < 0 ? 0 : -1; press(); show(); };
 $('next').onclick = () => { single++; show(); };
 $('file').onchange = async e => { const f = e.target.files[0]; $('example-note').hidden = true; if (f) check(await f.text()); e.target.value = ''; };
 $('example').onclick = async () => { await check(await (await fetch('/api/example')).text()); $('example-note').hidden = false; };
-$('control').onchange = () => check(trialText, $('control').value);
+for (const [id, other, before] of [['control', 'treated', 0], ['treated', 'control', 1]]) $(id).onchange = () => { // choosing the other arm swaps them
+  if ($(id).value === $(other).value) $(other).value = trial.arms[before];
+  check(trialText, chosen());
+};
+$('hazards-from').onchange = () => { from = $('hazards-from').value; if (trial) check(trialText, chosen()); };
+$('endpoint').onchange = () => check(trialText, chosen());
+$('km').onclick = () => { classic = 'km'; drawClassic(); };
+$('loglog').onclick = () => { classic = 'loglog'; drawClassic(); };
 $('save').onclick = () => save('settings.json', JSON.stringify({...settings, smoother}, null, 1), 'application/json');
 $('open').onchange = async e => {
   try {
     const s = JSON.parse(await e.target.files[0].text());
     if (['muhaz', 'bshazard'].includes(s.smoother)) smoother = $('smoother').value = s.smoother;
-    planned = {...STUDY, ...Object.fromEntries(Object.entries(s).filter(([k, v]) => typeof v === 'number' && k !== 'trials' && k !== 'curves'))};
+    planned = {...STUDY, ...Object.fromEntries(Object.entries(s).filter(([k, v]) => (typeof v === 'number' || ['starts', 'hazards'].includes(k) && Array.isArray(v)) && k !== 'trials' && k !== 'curves'))};
     open(view === 'trial' ? 'design' : view);
   } catch { problem('This file does not hold settings'); }
   e.target.value = '';

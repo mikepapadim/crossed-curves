@@ -57,4 +57,55 @@ class SimulationTest {
             assertTrue(clean ? same == trials : same >= 0.97 * trials);
         }
     }
+
+    /** Hazards in steps, and a ratio that changes: the times must have the distribution that was asked for, on every device. */
+    @Test
+    void drawsStepsAndChanges() {
+        var steps = new Design.Steps(new double[] {0, 5, 12, 30}, new double[] {0.05, 0.01, 0.06, 0.02});
+        for (Design design : new Design[] {
+                Design.changing(1000, 1000, 1, 1, steps, new Design.Effect(1.4, 0.5, 9), 3, 1e6, 1e6, 0.1),
+                Design.changing(1000, 1000, 1.5, 30, null, new Design.Effect(1, 0.6, 12), 3, 1e6, 1e6, 0.1)}) {
+            var numbers = uk.ac.manchester.tornado.api.types.arrays.FloatArray.fromArray(design.numbers());
+            int n = 200_000;
+            for (int arm = 0; arm < 2; arm++) {
+                Design.Arm a = arm == 0 ? design.control() : design.treated();
+                var times = new double[n];
+                for (int i = 0; i < n; i++) {
+                    times[i] = Math.abs(Draw.time(4, i / 1000, arm, i % 1000, numbers));
+                }
+                for (double t : new double[] {3, 5, 9, 11, 20, 40, 80}) {
+                    double sum = 0; // the cumulative hazard, from the true hazards that the page shows
+                    for (int k = 0; k < 20_000; k++) {
+                        sum += a.hazard((k + 0.5) * t / 20_000) * t / 20_000;
+                    }
+                    double alive = Math.exp(-sum);
+                    double found = java.util.Arrays.stream(times).filter(x -> x > t).count() / (double) n;
+                    assertEquals(alive, found, 4.5 * Math.sqrt(alive * (1 - alive) / n) + 1e-5);
+                }
+            }
+            if (Simulation.onGpu()) {
+                Simulation.Batch cpu = Simulation.cpu(design, 7, 0, 1024, true);
+                Simulation.Batch gpu = Simulation.run(design, 7, 0, 1024);
+                int same = 0;
+                for (int i = 0; i < 1024; i++) {
+                    same += cpu.crossed(i) == gpu.crossed(i) ? 1 : 0;
+                }
+                System.out.printf("steps and changes: %d of 1024 trials with the same answer, %.1f %% cross%n", same, 100 * rate(gpu));
+                assertTrue(same >= 1022);
+            }
+        }
+    }
+
+    /** In parts, trials are the same as all at once. */
+    @Test
+    void partsMakeAWhole() {
+        Simulation.Batch all = Simulation.run(study(60), 3, 10, 700);
+        Simulation.Batch parts = Simulation.Batch.of(java.util.List.of(Simulation.run(study(60), 3, 10, 300), Simulation.run(study(60), 3, 310, 400)));
+        assertEquals(700, parts.trials());
+        for (int i = 0; i < 700; i++) {
+            assertEquals(all.share(i), parts.share(i));
+            assertEquals(all.strength(i), parts.strength(i));
+        }
+        assertEquals(0, Simulation.failed());
+    }
 }

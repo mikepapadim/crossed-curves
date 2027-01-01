@@ -1,5 +1,6 @@
 package demo.crossed.trial;
 
+import java.math.BigDecimal;
 import java.util.Arrays;
 
 /**
@@ -53,7 +54,34 @@ public final class Smoother {
     }
 
     static double pilot(double end, int events) {
-        return end / (8 * Math.pow(events, 0.2));
+        return end / (8 * ROOTS.computeIfAbsent(events, Smoother::root));
+    }
+
+    private static final java.util.Map<Integer, Double> ROOTS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * events to the power of 0.2, rounded correctly. The bandwidths can depend on its last digit, and Math.pow has another
+     * one on a Mac now and then.
+     */
+    private static double root(int events) {
+        double guess = StrictMath.pow(events, 0.2);
+        if (events < 2) {
+            return guess;
+        }
+        // 0.2 in the computer is a hair more than a fifth
+        double more = new BigDecimal(0.2).subtract(new BigDecimal("0.2")).doubleValue();
+        BigDecimal wanted = new BigDecimal(events).multiply(BigDecimal.ONE.add(new BigDecimal(5 * more * Math.log(events))));
+        double best = guess;
+        for (double x : new double[] {Math.nextDown(guess), Math.nextUp(guess)}) {
+            if (off(x, wanted).compareTo(off(best, wanted)) < 0) {
+                best = x;
+            }
+        }
+        return best;
+    }
+
+    private static BigDecimal off(double x, BigDecimal wanted) {
+        return new BigDecimal(x).pow(5).subtract(wanted).abs();
     }
 
     // The order of these operations matters: it decides, in the last digit, on which side of time 0 an integral ends.

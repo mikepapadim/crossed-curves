@@ -23,6 +23,33 @@ class TrialTest {
         assertEquals("new", Trial.read("time,event,arm\n" + rows, "new").arms()[0]);
     }
 
+    /** ADTTE: CNSR is 0 for an event, several endpoints stand in one table, and names may hold commas. */
+    @Test
+    void readsAdtte() {
+        var text = new StringBuilder("USUBJID,PARAMCD,PARAM,AVAL,CNSR,TRT01P\n");
+        for (int i = 0; i < 120; i++) {
+            String arm = i % 3 == 0 ? "Placebo" : i % 3 == 1 ? "\"Drug, 10 mg\"" : "\"Drug, 20 mg\"";
+            text.append("S").append(i).append(",PFS,\"Progression, or death\",").append(1 + i * 0.1).append(',').append(i % 4 == 0 ? 2 : 0).append(',').append(arm).append('\n');
+            text.append("S").append(i).append(",OS,Death,").append(2 + i * 0.2).append(',').append(i % 2).append(',').append(arm).append('\n');
+        }
+        Trial trial = Trial.read(text.toString(), null);
+        assertEquals("PFS", trial.endpoint());
+        assertEquals("[Placebo, Drug, 10 mg, Drug, 20 mg]", trial.all().toString());
+        assertEquals("Placebo", trial.arms()[0]);
+        assertEquals("Drug, 10 mg", trial.arms()[1]);
+        assertEquals(40, trial.time()[0].length);
+        assertEquals(0, trial.event()[0][0]); // censored for reason 2
+        assertEquals(1, trial.event()[1][0]);
+        Trial other = Trial.read(text.toString(), "Drug, 10 mg", "Drug, 20 mg", "OS");
+        assertEquals("Drug, 20 mg", other.arms()[1]);
+        assertEquals(2.4, other.time()[1][0], 1e-9);
+        assertTrue(other.note().contains("CNSR = 0 as an event"));
+        assertEquals("Drug, 10 mg", Trial.read(text.toString(), null, "Placebo", null).arms()[0]);
+        Trial status = Trial.read("time,status,group\n" + rows(40, ",", 2) + "3,1,new", null); // as in R's lung data
+        assertEquals(40, java.util.Arrays.stream(status.event()[1]).sum());
+        assertEquals(41, status.time()[1].length);
+    }
+
     @Test
     void saysWhatIsWrong() {
         String rows = rows(40, ",", 1);
@@ -31,7 +58,6 @@ class TrialTest {
         refused("time,event,arm\n" + rows + "x,1,control", "Line 82: the time is not a number");
         refused("time,event,arm\n" + rows + "-1,1,control", "Line 82");
         refused("time,event,arm\n" + rows + "1,2,control", "must be 1");
-        refused("time,event,arm\n" + rows + "1,1,third", "third arm");
         refused("time,event,arm\n" + rows + "1,1", "columns");
         refused("time,event,arm\n1,1,a\n2,1,b", "patients");
         refused("time,event,arm\n" + rows.replace(",1,", ",0,"), "events");

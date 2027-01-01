@@ -177,13 +177,15 @@ public final class Spline {
 
     // ---- 32 bits, for the GPU ----
 
-    static void kernel(KernelContext context, IntArray run, FloatArray times, FloatArray events, FloatArray spent, FloatArray facts, FloatArray curves, int most, int arms) {
+    static void kernel(KernelContext context, IntArray run, FloatArray times, FloatArray events, FloatArray spent, FloatArray facts, FloatArray curves, IntArray done, int most, int arms) {
         int arm = context.globalIdx;
         if (arm < arms) {
             int people = run.get(2 + (arm & 1));
             intervals(times, events, spent, arm * most, people);
             fit(times, events, spent, arm * most, people, curves, arm * Smoother.POINTS);
             facts.set(arm * Kernels.FACTS, TornadoMath.abs(times.get(arm * most + people - 1)));
+            done.set(arm * Kernels.PARTS + 3, run.get(6));
+            done.set(arm * Kernels.PARTS + 4, run.get(6));
         }
     }
 

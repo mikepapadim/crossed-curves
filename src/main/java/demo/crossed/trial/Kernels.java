@@ -15,6 +15,8 @@ final class Kernels {
     static final int FACTS = 4;
     /** Numbers at risk for which the time is kept: 1, 2, ... times {@link Simulation#riskStep}. */
     static final int MARKS = 40;
+    /** Parts of the work. Each leaves the number of the run for every arm, so that Java sees whether the GPU did all of it. */
+    static final int PARTS = 6;
     private static final float NEVER = 1e30f;
     private static final float NOTHING = 1e-9f;
 
@@ -22,18 +24,21 @@ final class Kernels {
     }
 
     // tag::draw[]
-    static void draw(KernelContext context, IntArray run, FloatArray design, FloatArray times, int most, int size) {
+    static void draw(KernelContext context, IntArray run, FloatArray design, FloatArray times, IntArray done, int most, int size) {
         int i = context.globalIdx;
         if (i < size) {
             int arm = i / most;
             int patient = i - arm * most;
+            if (patient == most - 1) {
+                done.set(arm * PARTS, run.get(6));
+            }
             times.set(i, patient < run.get(2 + (arm & 1)) ? Draw.time(run.get(0), run.get(1) + arm / 2, arm & 1, patient, design) : -NEVER);
         }
     }
     // end::draw[]
 
     /** Sorts each arm by time, by merging. The sign says censored, so it does not count. */
-    static void sort(KernelContext context, FloatArray times, FloatArray other, int most, int arms) {
+    static void sort(KernelContext context, IntArray run, FloatArray times, FloatArray other, IntArray done, int most, int arms) {
         int arm = context.globalIdx;
         if (arm < arms) {
             int base = arm * most;
@@ -41,6 +46,7 @@ final class Kernels {
                 merge(times, other, base, width, most);
                 merge(other, times, base, width * 2, most);
             }
+            done.set(arm * PARTS + 1, run.get(6));
         }
     }
 
@@ -69,7 +75,7 @@ final class Kernels {
     }
 
     /** Keeps the events, with one over the number at risk as weight, and a table of how many come before each small step of time. */
-    static void prepare(KernelContext context, IntArray run, FloatArray times, FloatArray event, FloatArray weight, IntArray table, FloatArray facts, FloatArray marks, int most, int arms) {
+    static void prepare(KernelContext context, IntArray run, FloatArray times, FloatArray event, FloatArray weight, IntArray table, FloatArray facts, FloatArray marks, IntArray done, int most, int arms) {
         int arm = context.globalIdx;
         if (arm < arms) {
             int base = arm * most;
@@ -104,6 +110,7 @@ final class Kernels {
             facts.set(arm * FACTS + 1, end / (8 * TornadoMath.pow(TornadoMath.max(events, 1), 0.2f)));
             facts.set(arm * FACTS + 2, events);
             facts.set(arm * FACTS + 3, within);
+            done.set(arm * PARTS + 2, run.get(6));
         }
     }
 
@@ -140,7 +147,7 @@ final class Kernels {
     }
     // end::hazard[]
 
-    static void choose(KernelContext context, IntArray run, FloatArray event, FloatArray weight, IntArray table, FloatArray facts, FloatArray chosen, int most, int size) {
+    static void choose(KernelContext context, IntArray run, FloatArray event, FloatArray weight, IntArray table, FloatArray facts, FloatArray chosen, IntArray done, int most, int size) {
         int i = context.globalIdx;
         if (i < size) {
             int arm = i / Smoother.CHOICES;
@@ -193,10 +200,13 @@ final class Kernels {
                 }
             }
             chosen.set(i, best);
+            if (point == Smoother.CHOICES - 1) {
+                done.set(arm * PARTS + 3, run.get(6));
+            }
         }
     }
 
-    static void curve(KernelContext context, FloatArray event, FloatArray weight, IntArray table, FloatArray facts, FloatArray chosen, FloatArray curves, int most, int size) {
+    static void curve(KernelContext context, IntArray run, FloatArray event, FloatArray weight, IntArray table, FloatArray facts, FloatArray chosen, FloatArray curves, IntArray done, int most, int size) {
         int i = context.globalIdx;
         if (i < size) {
             int arm = i / Smoother.POINTS;
@@ -222,12 +232,15 @@ final class Kernels {
                 }
             }
             curves.set(i, hazard(event, weight, table, arm * most, most, end, (int) facts.get(arm * FACTS + 2), (int) facts.get(arm * FACTS + 3), x, sum / all));
+            if (point == Smoother.POINTS - 1) {
+                done.set(arm * PARTS + 4, run.get(6));
+            }
         }
     }
 
     // tag::cross[]
     /** Of the times compared, the share at which the treated arm is at or above the control arm, and the first of them or -1. */
-    static void cross(KernelContext context, FloatArray design, FloatArray facts, FloatArray curves, FloatArray above, int trials) {
+    static void cross(KernelContext context, IntArray run, FloatArray design, FloatArray facts, FloatArray curves, FloatArray above, IntArray done, int trials) {
         int trial = context.globalIdx;
         if (trial < trials) {
             float step = design.get(2 * Draw.EACH + 1);
@@ -245,6 +258,8 @@ final class Kernels {
             }
             above.set(2 * trial, count / (float) times);
             above.set(2 * trial + 1, first);
+            done.set(2 * trial * PARTS + 5, run.get(6));
+            done.set((2 * trial + 1) * PARTS + 5, run.get(6));
         }
     }
     // end::cross[]

@@ -16,6 +16,7 @@
 //SOURCES src/main/java/demo/crossed/LabApi.java
 //SOURCES src/main/java/demo/crossed/Lab.java
 //SOURCES src/main/java/demo/crossed/Start.java
+//SOURCES src/main/java/demo/crossed/trial/Classic.java
 //SOURCES src/main/java/demo/crossed/trial/Crossing.java
 //SOURCES src/main/java/demo/crossed/trial/Design.java
 //SOURCES src/main/java/demo/crossed/trial/Draw.java

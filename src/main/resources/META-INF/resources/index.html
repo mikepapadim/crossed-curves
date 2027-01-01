@@ -25,10 +25,11 @@
     <div class="row">
       <label class="file">Open a CSV file<input type="file" id="file" accept=".csv,.txt,.tsv,text/csv"></label>
       <button id="example">Use the example</button>
-      <label id="control-label" hidden>Control arm <select id="control"></select></label>
-      <p class="note">Columns: time, event (1 happened, 0 censored), arm. The file goes only to the server on this computer, which keeps nothing.</p>
+      <span class="row" id="choices" hidden><label>Control <select id="control"></select></label><label>Treated <select id="treated"></select></label><label id="endpoint-label">Endpoint <select id="endpoint"></select></label></span>
+      <p class="note">Columns: time, event (1 happened, 0 censored) and arm, or an ADTTE data set as CSV. The file goes only to the server on this computer, which keeps nothing.</p>
     </div>
     <p class="note" id="example-note" hidden>The example is simulated: 220 patients per arm, with a true hazard ratio of 0.7 at all times.</p>
+    <p class="note" id="read-note"></p>
     <div id="verdict" hidden>
       <p class="headline" id="verdict-text"></p>
       <p id="verdict-more"></p>
@@ -39,6 +40,7 @@
       <h2 id="settings-title">Assumptions</h2>
       <label class="wide" data-panel="design errors">Start from <select id="preset"></select></label>
       <label class="wide">Smoother <select id="smoother"><option value="muhaz">Kernel, as muhaz</option><option value="bshazard">Splines, as bshazard</option></select></label>
+      <label class="wide" data-panel="trial">Hazards of the simulated trials <select id="hazards-from"><option value="weibull">Weibull, fitted to your trial</option><option value="steps">Steps, fitted to your trial</option></select></label>
       <div id="sliders"></div>
       <p class="note" id="settings-note"></p>
       <div class="row tools">
@@ -55,6 +57,18 @@
         <div class="legend" id="hazard-legend"></div>
         <svg id="hazards" role="img" aria-label="Hazard over time for both arms"></svg>
         <p class="note" id="hazard-note"></p>
+      </figure>
+      <figure data-panel="trial">
+        <figcaption><h3 id="classic-title">Kaplan-Meier curves</h3>
+          <div class="row"><button id="km" aria-pressed="true">Kaplan-Meier</button><button id="loglog" aria-pressed="false">Log cumulative hazard</button></div></figcaption>
+        <div class="legend" id="classic-legend"></div>
+        <svg id="classic" role="img" aria-label="Kaplan-Meier curves, or the logarithm of the cumulative hazard, of both arms"></svg>
+        <p class="note" id="classic-note"></p>
+      </figure>
+      <figure data-panel="trial">
+        <figcaption><h3>The usual numbers</h3></figcaption>
+        <div id="classic-table"></div>
+        <p class="note" id="classic-words"></p>
       </figure>
       <figure>
         <figcaption><h3>How far can the curves be trusted?</h3></figcaption>
@@ -87,6 +101,8 @@
         <tr><td>Splines: crossing rate, 1,000 per arm</td><td>25.5 % of 4,000</td><td>25.2 % of 20,480</td></tr>
         <tr><td>Tables of mean errors by time and number at risk</td><td>112 rows</td><td>111 within sampling error</td></tr>
         <tr><td>Weibull fit with proportional hazards, 50 trials (<code>survreg</code>)</td><td>shape, scale, ratio</td><td>equal to 5 digits</td></tr>
+        <tr><td>Cox ratio, log-rank test, test of proportional hazards (<code>cox.zph</code>), restricted means and medians, 60 trials (<code>survival</code>)</td><td></td><td>equal to 8 digits</td></tr>
+        <tr><td>Hazards in steps with one ratio, 12 trials (<code>glm</code>, Poisson)</td><td></td><td>equal to 6 digits</td></tr>
         <tr><td>Kernels: GPU against CPU, 6,144 trials</td><td></td><td>the same answer in every trial; in another run of 10,000, 4,325 and 4,324 cross</td></tr>
       </tbody>
     </table>

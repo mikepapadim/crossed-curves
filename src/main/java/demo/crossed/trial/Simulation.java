@@ -53,6 +53,24 @@ public final class Simulation {
         public float firstTime(int i) {
             return above[2 * i + 1];
         }
+
+        /** Batches that follow each other, as one. What they hold beyond their trials is left out. */
+        static Batch of(java.util.List<Batch> parts) {
+            if (parts.size() == 1) {
+                return parts.getFirst();
+            }
+            int trials = parts.stream().mapToInt(Batch::trials).sum();
+            var all = new Batch(parts.getFirst().first, trials, new float[2 * trials], new float[2 * trials * Smoother.POINTS], new float[2 * trials], new float[2 * trials * MARKS], parts.getFirst().fewest);
+            int at = 0;
+            for (Batch b : parts) {
+                System.arraycopy(b.end, 0, all.end, 2 * at, 2 * b.trials);
+                System.arraycopy(b.curves, 0, all.curves, 2 * at * Smoother.POINTS, 2 * b.trials * Smoother.POINTS);
+                System.arraycopy(b.above, 0, all.above, 2 * at, 2 * b.trials);
+                System.arraycopy(b.marks, 0, all.marks, 2 * at * MARKS, 2 * b.trials * MARKS);
+                at += b.trials;
+            }
+            return all;
+        }
     }
 
     public static final int MARKS = Kernels.MARKS;
@@ -81,7 +99,46 @@ public final class Simulation {
 
     /** @param splines smooth as bshazard, not as muhaz */
     public static Batch run(Design design, int seed, int first, int trials, boolean splines) {
-        return onGpu() ? gpu(design, seed, first, trials, true, splines) : splines ? cpuSplines(design, seed, first, trials) : cpu(design, seed, first, trials, true);
+        if (!onGpu()) {
+            return splines ? cpuSplines(design, seed, first, trials) : cpu(design, seed, first, trials, true);
+        }
+        if (!JitnnRuntime.onMetal() || splines) {
+            return checked(design, seed, first, trials, splines);
+        }
+        // macOS stops work on the GPU that takes too long, and the kernel smoother takes longer with more patients
+        int most = Math.max(design.control().patients(), design.treated().patients()) <= 1024 ? 512 : 256;
+        var parts = new java.util.ArrayList<Batch>();
+        for (int done = 0; done < trials; done += most) {
+            parts.add(checked(design, seed, first + done, Math.min(most, trials - done), false));
+        }
+        return Batch.of(parts);
+    }
+
+    /** A GPU can give up without an error, and then the memory holds something else. Then once more, and then without it. */
+    private static Batch checked(Design design, int seed, int first, int trials, boolean splines) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                return gpu(design, seed, first, trials, true, splines);
+            } catch (Unfinished e) {
+                FAILED.incrementAndGet();
+                System.getLogger("Simulation").log(System.Logger.Level.WARNING, e.getMessage() + (attempt == 0 ? "; trying again" : "; the CPU does these trials"));
+            }
+        }
+        return splines ? cpuSplines(design, seed, first, trials) : cpu(design, seed, first, trials, true);
+    }
+
+    private static final java.util.concurrent.atomic.AtomicInteger RUNS = new java.util.concurrent.atomic.AtomicInteger(0x1234567);
+    private static final java.util.concurrent.atomic.AtomicInteger FAILED = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** How often the GPU did not finish its work since the start. None of these results was used. */
+    public static int failed() {
+        return FAILED.get();
+    }
+
+    static final class Unfinished extends IllegalStateException {
+        Unfinished(String message) {
+            super(message);
+        }
     }
 
     static Batch gpu(Design design, int seed, int first, int trials, boolean clean) {
@@ -91,10 +148,17 @@ public final class Simulation {
     static Batch gpu(Design design, int seed, int first, int trials, boolean clean, boolean splines) {
         int people = Math.max(design.control().patients(), design.treated().patients());
         int most = people <= 256 ? 256 : people <= 1024 ? 1024 : Design.MOST; // few sizes, so few kernels to compile
-        int room = trials <= SHORT ? SHORT : Math.max(LONG, trials);
-        Tensor run = Tensor.of(new int[] {seed, first, design.control().patients(), design.treated().patients(), clean ? 1 : 0, riskStep(design)}, 6);
+        int room = trials <= 256 && JitnnRuntime.onMetal() ? 256 : trials <= 512 && JitnnRuntime.onMetal() ? 512 : trials <= SHORT ? SHORT : Math.max(LONG, trials);
+        int number = RUNS.incrementAndGet();
+        Tensor run = Tensor.of(new int[] {seed, first, design.control().patients(), design.treated().patients(), clean ? 1 : 0, riskStep(design), number}, 7);
         Tensor numbers = Tensor.of(design.numbers(), 2 * Draw.EACH + 2);
         Tensor[] out = SIMULATE.applyAll(new int[] {room, most, splines ? 1 : 0}, null, run, numbers);
+        int[] done = out[4].toIntArray();
+        for (int i = 0; i < done.length; i++) {
+            if (done[i] != number) {
+                throw new Unfinished("The GPU did not finish part " + i % Kernels.PARTS + " of " + room + " trials with " + most + " patients");
+            }
+        }
         float[] facts = out[0].toFloatArray();
         var end = new float[2 * trials];
         for (int i = 0; i < end.length; i++) {
@@ -210,6 +274,7 @@ public final class Simulation {
             .output((in, n) -> Shape.of(2 * n[0], Smoother.POINTS), DType.F32)
             .output((in, n) -> Shape.of(n[0], 2), DType.F32)
             .output((in, n) -> Shape.of(2 * n[0], Kernels.MARKS), DType.F32)
+            .output((in, n) -> Shape.of(2 * n[0], Kernels.PARTS), DType.I32)
             .launch((e, n) -> {
                 IntArray run = e.i32(n.in(0));
                 FloatArray design = e.f32(n.in(1));
@@ -217,6 +282,7 @@ public final class Simulation {
                 FloatArray curves = e.f32(n.out(1));
                 FloatArray above = e.f32(n.out(2));
                 FloatArray marks = e.f32(n.out(3));
+                IntArray done = e.i32(n.out(4));
                 int trials = n.iattr[0];
                 int most = n.iattr[1];
                 int arms = 2 * trials;
@@ -225,15 +291,15 @@ public final class Simulation {
                 FloatArray weight = e.scratch(arms * most);
                 IntArray table = e.scratchI32(arms * most);
                 FloatArray chosen = e.scratch(arms * Smoother.CHOICES);
-                e.task(Emitter.grid1D(arms * most), (graph, id) -> graph.task(id, Kernels::draw, e.context(), run, design, times, most, arms * most));
-                e.task(Emitter.grid1D(arms), (graph, id) -> graph.task(id, Kernels::sort, e.context(), times, other, most, arms));
-                e.task(Emitter.grid1D(arms), (graph, id) -> graph.task(id, Kernels::prepare, e.context(), run, times, other, weight, table, facts, marks, most, arms));
+                e.task(Emitter.grid1D(arms * most), (graph, id) -> graph.task(id, Kernels::draw, e.context(), run, design, times, done, most, arms * most));
+                e.task(Emitter.grid1D(arms), (graph, id) -> graph.task(id, Kernels::sort, e.context(), run, times, other, done, most, arms));
+                e.task(Emitter.grid1D(arms), (graph, id) -> graph.task(id, Kernels::prepare, e.context(), run, times, other, weight, table, facts, marks, done, most, arms));
                 if (n.iattr[2] == 1) {
-                    e.task(Emitter.grid1D(arms), (graph, id) -> graph.task(id, Spline::kernel, e.context(), run, times, other, weight, facts, curves, most, arms));
+                    e.task(Emitter.grid1D(arms), (graph, id) -> graph.task(id, Spline::kernel, e.context(), run, times, other, weight, facts, curves, done, most, arms));
                 } else {
-                    e.task(Emitter.grid1D(arms * Smoother.CHOICES), (graph, id) -> graph.task(id, Kernels::choose, e.context(), run, other, weight, table, facts, chosen, most, arms * Smoother.CHOICES));
-                    e.task(Emitter.grid1D(arms * Smoother.POINTS), (graph, id) -> graph.task(id, Kernels::curve, e.context(), other, weight, table, facts, chosen, curves, most, arms * Smoother.POINTS));
+                    e.task(Emitter.grid1D(arms * Smoother.CHOICES), (graph, id) -> graph.task(id, Kernels::choose, e.context(), run, other, weight, table, facts, chosen, done, most, arms * Smoother.CHOICES));
+                    e.task(Emitter.grid1D(arms * Smoother.POINTS), (graph, id) -> graph.task(id, Kernels::curve, e.context(), run, other, weight, table, facts, chosen, curves, done, most, arms * Smoother.POINTS));
                 }
-                e.task(Emitter.grid1D(trials), (graph, id) -> graph.task(id, Kernels::cross, e.context(), design, facts, curves, above, trials));
+                e.task(Emitter.grid1D(trials), (graph, id) -> graph.task(id, Kernels::cross, e.context(), run, design, facts, curves, above, done, trials));
             }).build();
 }

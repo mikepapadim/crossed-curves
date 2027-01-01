@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import demo.crossed.trial.Classic;
 import demo.crossed.trial.Crossing;
 import demo.crossed.trial.Design;
 import demo.crossed.trial.Fit;
@@ -47,11 +48,19 @@ public class LabApi {
      * @param interval of time for the table of errors
      * @param curves how many trials to return with their curves, at most 200
      * @param smoother muhaz (if left out) or bshazard: whose method to follow
+     * @param earlyRatio hazard ratio until the time changeAt; hazardRatio holds after it. So a treatment can start to work late, or its effect can fade or reverse
+     * @param starts of the steps of a hazard that is constant in steps, the first 0, at most 16; replaces shape and scale
+     * @param hazards in these steps, without the treatment
      * @param observedStrength of the crossing in a real trial, from /api/trial: counts the simulated trials that cross at least as strongly
      */
     public record Request(Integer patients, Integer treatedPatients, Double shape, Double scale, Double hazardRatio, Double second, Double shape2, Double scale2,
             Double treatedShape, Double treatedScale, Double censoringShape, Double censoringScale, Double followUp, Double step,
-            Integer seed, Integer first, Integer trials, Double interval, Double until, Integer curves, Double observedStrength, String smoother) {
+            Integer seed, Integer first, Integer trials, Double interval, Double until, Integer curves, Double observedStrength, String smoother, Double earlyRatio, Double changeAt,
+            double[] starts, double[] hazards) {
+
+        Request() {
+            this(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        }
 
         Design design() {
             int n = or(patients, 1000);
@@ -64,6 +73,16 @@ public class LabApi {
             double lostScale = or(censoringScale, 80);
             double end = or(followUp, 1000);
             double each = or(step, 0.1);
+            if (starts != null || hazards != null || changeAt != null) {
+                if (mix > 0 || treatedShape != null || treatedScale != null) {
+                    throw new IllegalArgumentException("Steps and a changing ratio do not work together with a mixture or a shape of its own for the treated arm");
+                }
+                if ((starts == null) != (hazards == null)) {
+                    throw new IllegalArgumentException("A hazard in steps needs both starts and hazards");
+                }
+                double change = or(changeAt, 0);
+                return Design.changing(n, m, k, s, starts == null ? null : new Design.Steps(starts, hazards), new Design.Effect(change > 0 ? or(earlyRatio, 1) : ratio, ratio, change), lostShape, lostScale, end, each);
+            }
             if (mix > 0) {
                 if (hazardRatio != null && hazardRatio != 1) {
                     throw new IllegalArgumentException("A mixture of two distributions works only with a hazard ratio of 1");
@@ -103,7 +122,7 @@ public class LabApi {
     }
 
     public record Read(String[] arms, int[] patients, int[] events, double[] ends, double[][] hazards, boolean crossed, double share, double strength, Double firstTime, double[][] atRiskTimes, int[] atRisk,
-            Fit fit, Request settings) {
+            Fit fit, Classic classic, String[] allArms, String[] endpoints, String endpoint, String note, Request settings) {
     }
 
     public record Problem(String problem) {
@@ -139,7 +158,7 @@ public class LabApi {
     @Path("/simulate")
     @Operation(summary = "Simulate trials and count how often the smoothed hazards cross", description = "The same settings and seed give the same trials.")
     public Result simulate(Request request) {
-        Request r = request == null ? new Request(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null) : request;
+        Request r = request == null ? new Request() : request;
         Design design = r.design();
         int trials = Request.or(r.trials, 1000);
         int first = Request.or(r.first, 0);
@@ -170,14 +189,17 @@ public class LabApi {
     @POST
     @Path("/trial")
     @Consumes({MediaType.TEXT_PLAIN, "text/csv"})
-    @Operation(summary = "Smooth the hazards of a real trial and fit proportional hazards to it", description = "A table with the columns time, event (1 or 0) and arm. Nothing is stored. The settings in the answer can be sent to /api/simulate.")
-    public Read trial(String table, @QueryParam("control") String control, @QueryParam("smoother") String smoother) {
-        Trial trial = Trial.read(table, control);
+    @Operation(summary = "Smooth the hazards of a real trial and fit proportional hazards to it", description = "A table with the columns time, event (1 or 0) and arm, or an ADTTE data set as CSV (AVAL, CNSR, TRT01P, PARAMCD). "
+            + "Nothing is stored. The settings in the answer can be sent to /api/simulate; classic holds the Cox model, the tests and the restricted means. With hazards=steps, the hazards of the simulated trials have no given shape.")
+    public Read trial(String table, @QueryParam("control") String control, @QueryParam("treated") String treated, @QueryParam("endpoint") String endpoint, @QueryParam("smoother") String smoother,
+            @QueryParam("hazards") String hazards) {
+        Trial trial = Trial.read(table, control, treated, endpoint);
         boolean splines = "bshazard".equals(smoother);
         Smoother.Curve a = splines ? Spline.smooth(trial.time()[0], trial.event()[0]) : Smoother.smooth(trial.time()[0], trial.event()[0]);
         Smoother.Curve b = splines ? Spline.smooth(trial.time()[1], trial.event()[1]) : Smoother.smooth(trial.time()[1], trial.event()[1]);
         Fit fit = Fit.of(trial.time(), trial.event());
-        Design design = trial.proportional(fit);
+        Fit.Free free = "steps".equals(hazards) ? Fit.Free.of(trial.time(), trial.event()) : null;
+        Design design = free == null ? trial.proportional(fit) : trial.proportional(free);
         Crossing crossing = Crossing.of(a, b, design.step());
         double strength = trial.strength(a, b, design);
         int[] atRisk = {10, 25, 50, 100, 200};
@@ -190,10 +212,12 @@ public class LabApi {
             }
         }
         double until = 1.05 * Math.max(a.end(), b.end());
-        var settings = new Request(design.control().patients(), design.treated().patients(), fit.shape(), fit.scale(), fit.ratio(), null, null, null, null, null, design.censoringShape(), design.censoringScale(),
-                design.followUp(), design.step(), 1, 0, 1000, until / 20, until, 0, strength, splines ? "bshazard" : "muhaz");
+        var settings = new Request(design.control().patients(), design.treated().patients(), free == null ? fit.shape() : null, free == null ? fit.scale() : null, free == null ? fit.ratio() : free.ratio(), null, null, null, null, null, design.censoringShape(), design.censoringScale(),
+                design.followUp(), design.step(), 1, 0, 1000, until / 20, until, 0, strength, splines ? "bshazard" : "muhaz", null, null,
+                free == null ? null : free.steps().start(), free == null ? null : free.steps().hazard());
         return new Read(trial.arms(), new int[] {trial.time()[0].length, trial.time()[1].length}, new int[] {java.util.Arrays.stream(trial.event()[0]).sum(), java.util.Arrays.stream(trial.event()[1]).sum()},
-                new double[] {a.end(), b.end()}, new double[][] {a.hazard(), b.hazard()}, crossing.crossed(), crossing.share(), strength, crossing.crossed() ? crossing.first() : null, times, atRisk, fit, settings);
+                new double[] {a.end(), b.end()}, new double[][] {a.hazard(), b.hazard()}, crossing.crossed(), crossing.share(), strength, crossing.crossed() ? crossing.first() : null, times, atRisk, fit,
+                Classic.of(trial.time(), trial.event()), trial.all().toArray(String[]::new), trial.endpoints().toArray(String[]::new), trial.endpoint(), trial.note(), settings);
     }
 
     /** The code that the page shows. */
