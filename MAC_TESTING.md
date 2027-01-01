@@ -8,5 +8,8 @@ You need Apple silicon, and [JBang](https://www.jbang.dev) or JDK 25 (arm64).
 - [ ] **2. It answers.** Open http://localhost:8109. The first page says about 43 % (kernels), and about 26 % after choosing the splines. *Check a trial*, then *Use the example*, says "common".
 - [ ] **3. The GPU finishes.** Draw the map on the first page. The terminal shows no line with `The GPU did not finish`. Such a line is not a wrong result, as the work is repeated, but please report it.
 - [ ] **4. Speed.** The line below the charts says how long 10,000 trials took.
+- [ ] **5. One assumption at a time.** *How much does one assumption matter?*, over the hazard ratio, must give about
+      94 % crossing at 1, 59 % at 0.8 and 28 % at 0.6. Those three are the same on CUDA, on Metal in GitHub's runners
+      and on the CPU to the tenth of a percent, so figures far from them mean the backend, not the statistics.
 
 Please open an issue with the chip, the macOS version, the speed, and the output if something failed. `DEVICE=cpu jbang crossed@mikepapadim` leaves the GPU alone.
