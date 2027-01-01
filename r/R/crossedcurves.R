@@ -45,7 +45,7 @@ cc_power <- function(patients = 300, hazardRatio = 0.7, ..., trials = 10000, see
   as.data.frame(ask("power", function(r) httr2::req_body_json(r, s)))
 }
 
-cc_sweep <- function(over = c("patients", "hazardRatio", "followUp", "censoringScale", "shape", "changeAt"), values = NULL,
+cc_sweep <- function(over = c("patients", "hazardRatio", "followUp", "censoringScale", "shape", "second", "changeAt"), values = NULL,
                      from = NULL, to = NULL, steps = 5, tests = FALSE, ..., smoother = c("muhaz", "bshazard"), trials = 2000, seed = 1) {
   over <- match.arg(over)
   s <- settings(..., smoother = match.arg(smoother), trials = trials, seed = seed)

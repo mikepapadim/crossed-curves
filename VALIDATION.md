@@ -20,6 +20,22 @@ Compared with R 4.1.2, `muhaz` 1.2.6.5, `bshazard` 1.2 and `survival`, all with 
 | Power of the log-rank test, ratio 0.75, 310 events | 71.6 % by the formula of Schoenfeld | 71.3 % | 2 points |
 | Kernels on GPU and CPU, 6,144 trials | | same answer in all; in another run of 10,000, 4,325 and 4,324 cross | |
 
+
+## The R package, against the running app
+
+Every function of `r/` was called against a live app on 2027-01-01, with the project's own R library:
+
+| Call | What came back |
+| --- | --- |
+| `cc_plan(patients = 300, hazardRatio = 0.7, trials = 2000)` | 40.2 % cross (38.1 % to 42.4 %); 9.6 %, 6.3 % and 5.5 % while 50, 100 and 200 are at risk |
+| `cc_power(...)` | the log-rank test finds the effect 97.1 % of the time |
+| `cc_sweep(over = "hazardRatio", values = c(1, 0.8, 0.6), tests = TRUE)` | 94.0 %, 58.6 %, 28.3 % crossing; 2.5 %, 67.4 %, 100 % found |
+| `cc_sweep(over = "second", ...)` and `cc_sweep(over = "patients", from = 100, to = 500, steps = 3)` | two settings; 100, 300 and 500 patients |
+| `cc_sweep` with neither `values` nor `from` and `to` | stops with "Give values, or from and to." |
+
+The sweep figures are the ones the page, the check script and the container all give, so the R path adds no
+difference of its own.
+
 ## Known differences
 
 1. **Rounding at time 0.** `muhaz` can end an integral a hair below time 0, by rounding, and then uses the formula of the other edge. For your own data we do the same. Simulated trials end at 0 exactly, so that every device gives the same answer. It changes the crossing rate by 0.1 to 0.3 percentage points.

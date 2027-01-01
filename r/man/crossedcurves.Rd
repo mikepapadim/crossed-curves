@@ -20,7 +20,7 @@ cc_plan(patients = 300, hazardRatio = 0.7, ...,
   smoother = c("muhaz", "bshazard"), trials = 10000, seed = 1)
 cc_power(patients = 300, hazardRatio = 0.7, ..., trials = 10000, seed = 1)
 cc_sweep(over = c("patients", "hazardRatio", "followUp", "censoringScale",
-  "shape", "changeAt"), values = NULL, from = NULL, to = NULL, steps = 5,
+  "shape", "second", "changeAt"), values = NULL, from = NULL, to = NULL, steps = 5,
   tests = FALSE, ..., smoother = c("muhaz", "bshazard"), trials = 2000, seed = 1)
 }
 \arguments{
