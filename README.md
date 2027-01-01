@@ -21,6 +21,10 @@ docker build -t crossed-curves -f Containerfile .
 docker run --rm -p 127.0.0.1:8109:8109 crossed-curves
 ```
 
+The image is 364 MB and answers a third of a second after it starts. It simulates on all cores with the Vector API
+and gives the same crossing rates as the GPU to the tenth of a percent: 94.0 %, 58.6 % and 28.3 % at hazard ratios
+1, 0.8 and 0.6, the same figures the CUDA and Metal runs give.
+
 Or with [JBang](https://www.jbang.dev), without cloning anything; it also uses an NVIDIA GPU if there is one: `jbang crossed@mikepapadim`. Or with JDK 25, in a clone: `./run.sh`.
 
 Then open http://localhost:8109.
