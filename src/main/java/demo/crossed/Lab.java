@@ -29,9 +29,6 @@ public class Lab {
     void start(@Observes StartupEvent event) {
         thread.submit(() -> {
             try {
-                if ("cpu".equalsIgnoreCase(System.getenv("DEVICE"))) {
-                    Simulation.useCpu();
-                }
                 device = Simulation.onGpu() ? JitnnRuntime.onMetal() ? "GPU (Metal)" : "GPU (CUDA)"
                         : "CPU, " + Runtime.getRuntime().availableProcessors() + " threads" + (Fast.VECTORS ? ", Vector API" : "");
                 warm(0);

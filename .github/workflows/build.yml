@@ -1,0 +1,41 @@
+name: build
+on:
+  push:
+    branches: [main, mac]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        device: [auto, cpu]
+        exclude: # there is no GPU
+          - os: ubuntu-latest
+            device: auto
+    name: ${{ matrix.os }}, ${{ matrix.device }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      DEVICE: ${{ matrix.device }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      - if: runner.os == 'macOS'
+        run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers; system_profiler SPDisplaysDataType
+      - run: ./mvnw -B -ntp package -DskipTests
+      - name: The app answers
+        run: .github/check.sh "${{ matrix.device == 'cpu' && 'CPU' || 'GPU (Metal)' }}" ./run.sh --plain
+      - name: The app answers, with the Leyden cache
+        if: success() || failure()
+        run: .github/check.sh "${{ matrix.device == 'cpu' && 'CPU' || 'GPU (Metal)' }}" ./run.sh
+      - name: Tests
+        if: success() || failure()
+        run: ./mvnw -B -ntp surefire:test

@@ -68,14 +68,11 @@ public final class Simulation {
     private Simulation() {
     }
 
-    private static volatile boolean cpuOnly;
-
-    public static void useCpu() {
-        cpuOnly = true;
-    }
+    /** DEVICE=cpu leaves the GPU alone. */
+    private static final boolean CPU_ONLY = "cpu".equalsIgnoreCase(System.getenv("DEVICE"));
 
     public static boolean onGpu() {
-        return !cpuOnly && JitnnRuntime.backend() == Backend.TORNADO;
+        return !CPU_ONLY && JitnnRuntime.backend() == Backend.TORNADO;
     }
 
     public static Batch run(Design design, int seed, int first, int trials) {
