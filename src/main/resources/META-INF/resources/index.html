@@ -86,6 +86,20 @@
         <p class="note" id="map-note">Share of 1,000 simulated trials in each cell, with the other assumptions on the left.</p>
         <svg id="map" role="img" aria-label="Share of trials by patients per arm and hazard ratio"></svg>
       </figure>
+      <figure data-panel="design">
+        <figcaption><h3>How much does one assumption matter?</h3>
+          <div class="row"><select id="sweep-over" aria-label="Which assumption to change">
+            <option value="patients">Patients per arm</option>
+            <option value="hazardRatio">Hazard ratio</option>
+            <option value="followUp">Follow-up</option>
+            <option value="censoringScale">Censoring scale</option>
+            <option value="shape">Weibull shape</option>
+            <option value="changeAt">Time the ratio changes</option>
+          </select><label class="inline"><input id="sweep-tests" type="checkbox"> with the tests</label><button id="sweep-go">Change it</button><button id="sweep-csv" hidden>As CSV</button></div></figcaption>
+        <p class="note" id="sweep-note">Keeps every other assumption on the left as it is, and runs 2,000 trials at each setting.</p>
+        <div class="legend" id="sweep-legend"></div>
+        <svg id="sweep" role="img" aria-label="Crossing rate as one assumption changes"></svg>
+      </figure>
       <div class="row tools"><button id="report">Report to keep or print</button><button data-export="csv">Results as CSV</button><button data-export="json">Results as JSON</button><button data-export="svg">Chart as SVG</button><button data-export="png">Chart as PNG</button><span class="note" id="speed"></span></div>
       <details><summary>Numbers of the chart</summary><div id="numbers"></div></details>
     </div>

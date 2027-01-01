@@ -233,6 +233,59 @@ function verdict() {
     : `Fitted to your trial: Weibull times with a hazard ratio of ${short(f.ratio)} (about ${short(f.low)} to ${short(f.high)}), and Weibull censoring. Change them to see how much the answer depends on them.`;
 }
 
+/* How the crossing rate moves as one assumption changes, with the others as they are. */
+const SWEEPS = {
+  patients: {values: () => [60, 150, 300, 600, 1000, 2000], name: 'Patients per arm'},
+  hazardRatio: {values: () => [1, .9, .8, .7, .6, .5], name: 'True hazard ratio'},
+  followUp: {values: s => [.25, .5, .75, 1, 1.5, 2].map(f => +(f * Math.min(s.followUp, 2 * s.censoringScale)).toFixed(2)), name: 'Follow-up'},
+  censoringScale: {values: s => [.25, .5, .75, 1, 1.5, 2].map(f => +(f * s.censoringScale).toFixed(2)), name: 'Censoring scale'},
+  shape: {values: () => [.5, .75, 1, 1.25, 1.5, 2], name: 'Weibull shape'},
+  changeAt: {values: s => [0, .1, .2, .3, .4, .5].map(f => +(f * s.censoringScale).toFixed(1)), name: 'Time the hazard ratio changes'},
+};
+let swept = null;
+async function drawSweep() {
+  const over = $('sweep-over').value, how = SWEEPS[over], values = how.values(settings).filter(v => over !== 'hazardRatio' || !settings.second);
+  $('sweep-note').textContent = 'Running the trials…';
+  document.body.classList.add('busy');
+  try {
+    const tests = $('sweep-tests').checked;
+    const it = await post(`/api/sweep?over=${over}&values=${values.join(',')}&tests=${tests}`, JSON.stringify({...settings, smoother, trials: 2000}));
+    swept = {...it, name: how.name};
+    // the settings are steps of a sweep, not a scale: spacing them evenly keeps the labels apart and the shape honest
+    const points = it.points, at = i => i + .5, top = Math.max(.1, 1.1 * Math.max(...points.map(a => a.high), ...(tests ? points.map(a => a.logRank) : [])));
+    const p = plot($('sweep'), {xMost: points.length, yMost: top, xName: how.name, yName: 'Share of the trials', height: 280, yText: v => percent(v),
+      xTicks: points.map((a, i) => at(i)), xText: v => short(points[Math.floor(v)].value)});
+    shape(p.marks, 'path', {d: path([...points.map((a, i) => [at(i), a.high]), ...points.map((a, i) => [at(i), a.low]).reverse()], p) + 'Z', fill: '#1f5fae', opacity: .15});
+    line(p, points.map((a, i) => [at(i), a.rate]), '#1f5fae');
+    for (const [i, a] of points.entries()) shape(p.marks, 'circle', {cx: p.x(at(i)), cy: p.y(a.rate), r: 4, fill: '#1f5fae'});
+    if (tests) {
+      line(p, points.map((a, i) => [at(i), a.logRank]), ORANGE, {'stroke-dasharray': '5 4'});
+      for (const [i, a] of points.entries()) shape(p.marks, 'circle', {cx: p.x(at(i)), cy: p.y(a.logRank), r: 3.5, fill: ORANGE});
+    }
+    $('sweep-legend').replaceChildren(...[['Curves cross', '#1f5fae', 'solid'], ...(tests ? [['Log-rank test finds the benefit', ORANGE, 'dashed']] : [])].map(([name, color, kind]) => {
+      const span = el('span'), key = el('i');
+      key.style.cssText = `border-top:3px ${kind} ${color}`;
+      span.append(key, name);
+      return span;
+    }));
+    hover(p, where => {
+      const a = points[Math.min(points.length - 1, Math.max(0, Math.floor(where)))];
+      const rows = [['#1f5fae', percent(a.rate, 1), `cross (${percent(a.low, 1)} to ${percent(a.high, 1)})`]];
+      if (tests) rows.push([ORANGE, percent(a.logRank, 1), 'log-rank finds the benefit']);
+      return {x: at(points.indexOf(a)), title: `${how.name} ${short(a.value)}`, rows};
+    });
+    const lowest = points.reduce((b, c) => c.rate < b.rate ? c : b), highest = points.reduce((b, c) => c.rate > b.rate ? c : b);
+    $('sweep-note').textContent = `${(2000 * points.length).toLocaleString('en')} trials in ${it.seconds.toFixed(1)} s on the ${it.device}. `
+      + `Crossing is least common at ${how.name.toLowerCase()} ${short(lowest.value)} (${percent(lowest.rate, 1)}) and most common at ${short(highest.value)} (${percent(highest.rate, 1)}). `
+      + 'Every other assumption is as it is on the left.';
+    $('sweep-csv').hidden = false;
+  } catch (problem) {
+    $('sweep-note').textContent = String(problem.message || problem);
+  } finally {
+    document.body.classList.remove('busy');
+  }
+}
+
 /* Log-rank test, restricted means and the test of proportional hazards, in the same simulated trials. */
 async function drawPower() {
   const mine = asked, s = JSON.stringify(settings);
@@ -455,6 +508,9 @@ $('open').onchange = async e => {
 };
 $('map-go').onclick = () => $('map-go').textContent === 'Stop' ? stopMap() : makeMap();
 $('map-what').onchange = drawMap;
+$('sweep-go').onclick = () => drawSweep();
+$('sweep-csv').onclick = () => swept && save(`sweep-${swept.over}.csv`, csv([[swept.over, 'trials', 'crossed', 'rate', 'low', 'high', 'log_rank', 'changing_ratio'],
+  ...swept.points.map(a => [a.value, a.trials, a.crossed, a.rate, a.low, a.high, a.logRank ?? '', a.changing ?? ''])]), 'text/csv');
 $('map-csv').onclick = () => save('map.csv', csv([['patients', 'hazard_ratio', 'curves_cross', 'cross_with_50_at_risk', 'log_rank', 'restricted_mean', 'events'], ...[...map.cells.values()].map(c => [c.patients, c.ratio, c.cross, c.cross50, c.logRank, c.mean, c.events])]), 'text/csv');
 $('report').onclick = () => result && report().catch(e => problem(e.message));
 $('copy').onclick = () => navigator.clipboard.writeText($('r-code').textContent);

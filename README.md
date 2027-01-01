@@ -34,6 +34,12 @@ Then open http://localhost:8109.
 - **Plan a trial.** Choose patients, hazard ratio, event times and censoring, and see how often the curves will cross by chance. The ratio can also change once: an effect that starts late, fades or reverses. You see what the log-rank test, the restricted mean time and the test of proportional hazards would find.
 - **How far can the curves be trusted?** Most chance crossings come from the end, where few patients are left. With 300 patients per arm and a hazard ratio of 0.7, 41 % of the trials cross to the end of the curves, 18 % while at least 30 patients are at risk, and 11 % while at least 50 are.
 - **Errors of the smoother**, by time and by patients at risk, as in the study.
+- **How much does one assumption matter?** Change one of patients, hazard ratio, follow-up, censoring, Weibull shape
+  or the time the ratio changes, and see the crossing rate with its 95 % interval at each setting, beside what the
+  log-rank test would find. 12,000 trials in 1.5 s. Two results worth knowing: with no benefit at all (hazard ratio
+  1) the curves cross in 94 % of trials while the log-rank test rightly finds almost nothing; and more patients do
+  not make crossing go away, because the smoother follows a finer detail in a bigger trial (60 per arm 61 %, 300 per
+  arm 40 %, 2,000 per arm 50 %).
 - **Patients against hazard ratio:** a map of 72 designs, with the share of trials that cross, or in which a test finds the benefit.
 
 A result can be saved as a report to print, or as CSV, JSON, SVG or PNG. Settings and seed can be saved too, and give the same trials again.

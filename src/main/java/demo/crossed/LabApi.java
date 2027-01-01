@@ -126,6 +126,14 @@ public class LabApi {
             Fit fit, Classic classic, String[] allArms, String[] endpoints, String endpoint, String note, Request settings) {
     }
 
+    /** One setting of a sweep, and what the trials at that setting did. */
+    public record Point(double value, int trials, int crossed, double rate, double low, double high, Double logRank, Double changing, double seconds) {
+    }
+
+    /** How the crossing rate moves as one setting of the design changes. */
+    public record Sweep(String over, List<Point> points, String device, double seconds, Request settings) {
+    }
+
     public record Problem(String problem) {
     }
 
@@ -195,6 +203,93 @@ public class LabApi {
             throw new IllegalArgumentException("Between 1 and 100,000 trials at a time");
         }
         return Power.of(r.design(), Request.or(r.seed, 1), first, trials);
+    }
+
+    /**
+     * The same settings with one number changed. Patients changes both arms, keeping the ratio between them; the
+     * others replace the setting of the same name.
+     */
+    private static Request with(Request r, String over, double value) {
+        return switch (over) {
+            case "patients" -> {
+                int n = Request.or(r.patients(), 1000);
+                int m = Request.or(r.treatedPatients(), n);
+                yield new Request((int) Math.round(value), (int) Math.round(value * m / (double) n), r.shape(), r.scale(), r.hazardRatio(), r.second(), r.shape2(), r.scale2(), r.treatedShape(),
+                        r.treatedScale(), r.censoringShape(), r.censoringScale(), r.followUp(), r.step(), r.seed(), r.first(), r.trials(), r.interval(), r.until(), r.curves(), r.observedStrength(),
+                        r.smoother(), r.earlyRatio(), r.changeAt(), r.starts(), r.hazards());
+            }
+            case "hazardRatio" -> new Request(r.patients(), r.treatedPatients(), r.shape(), r.scale(), value, r.second(), r.shape2(), r.scale2(), r.treatedShape(), r.treatedScale(),
+                    r.censoringShape(), r.censoringScale(), r.followUp(), r.step(), r.seed(), r.first(), r.trials(), r.interval(), r.until(), r.curves(), r.observedStrength(), r.smoother(),
+                    r.earlyRatio(), r.changeAt(), r.starts(), r.hazards());
+            case "followUp" -> new Request(r.patients(), r.treatedPatients(), r.shape(), r.scale(), r.hazardRatio(), r.second(), r.shape2(), r.scale2(), r.treatedShape(), r.treatedScale(),
+                    r.censoringShape(), r.censoringScale(), value, r.step(), r.seed(), r.first(), r.trials(), r.interval(), r.until(), r.curves(), r.observedStrength(), r.smoother(),
+                    r.earlyRatio(), r.changeAt(), r.starts(), r.hazards());
+            case "censoringScale" -> new Request(r.patients(), r.treatedPatients(), r.shape(), r.scale(), r.hazardRatio(), r.second(), r.shape2(), r.scale2(), r.treatedShape(), r.treatedScale(),
+                    r.censoringShape(), value, r.followUp(), r.step(), r.seed(), r.first(), r.trials(), r.interval(), r.until(), r.curves(), r.observedStrength(), r.smoother(),
+                    r.earlyRatio(), r.changeAt(), r.starts(), r.hazards());
+            case "shape" -> new Request(r.patients(), r.treatedPatients(), value, r.scale(), r.hazardRatio(), r.second(), r.shape2(), r.scale2(), r.treatedShape(), r.treatedScale(),
+                    r.censoringShape(), r.censoringScale(), r.followUp(), r.step(), r.seed(), r.first(), r.trials(), r.interval(), r.until(), r.curves(), r.observedStrength(), r.smoother(),
+                    r.earlyRatio(), r.changeAt(), r.starts(), r.hazards());
+            case "second" -> new Request(r.patients(), r.treatedPatients(), r.shape(), r.scale(), r.hazardRatio(), value, r.shape2(), r.scale2(), r.treatedShape(), r.treatedScale(),
+                    r.censoringShape(), r.censoringScale(), r.followUp(), r.step(), r.seed(), r.first(), r.trials(), r.interval(), r.until(), r.curves(), r.observedStrength(), r.smoother(),
+                    r.earlyRatio(), r.changeAt(), r.starts(), r.hazards());
+            case "changeAt" -> new Request(r.patients(), r.treatedPatients(), r.shape(), r.scale(), r.hazardRatio(), r.second(), r.shape2(), r.scale2(), r.treatedShape(), r.treatedScale(),
+                    r.censoringShape(), r.censoringScale(), r.followUp(), r.step(), r.seed(), r.first(), r.trials(), r.interval(), r.until(), r.curves(), r.observedStrength(), r.smoother(),
+                    r.earlyRatio(), value, r.starts(), r.hazards());
+            default -> throw new IllegalArgumentException("Sweep over patients, hazardRatio, followUp, censoringScale, shape, second or changeAt, not " + over);
+        };
+    }
+
+    @POST
+    @Path("/sweep")
+    @Operation(summary = "Run the same trials at several settings, to see how the crossing rate moves",
+            description = "Takes the settings of /api/simulate and changes one of them: patients, hazardRatio, followUp, censoringScale, shape, second or changeAt. Give the settings to try as "
+                    + "values=100,300,1000, or as from, to and steps. At most 12 settings and 200,000 trials in all. With tests=true it also runs the log-rank test and the test of "
+                    + "proportional hazards at each setting, which is slower and runs on the CPU.")
+    public Sweep sweep(Request request, @QueryParam("over") String over, @QueryParam("values") String values, @QueryParam("from") Double from, @QueryParam("to") Double to,
+            @QueryParam("steps") Integer steps, @QueryParam("tests") Boolean tests) {
+        Request r = request == null ? new Request() : request;
+        if (over == null || over.isBlank()) {
+            throw new IllegalArgumentException("Say which setting to sweep over");
+        }
+        var asked = new ArrayList<Double>();
+        if (values != null && !values.isBlank()) {
+            for (String each : values.split(",")) {
+                asked.add(Double.parseDouble(each.trim()));
+            }
+        } else if (from != null && to != null) {
+            int many = steps == null ? 5 : steps;
+            if (many < 2 || many > 12) {
+                throw new IllegalArgumentException("Between 2 and 12 steps");
+            }
+            for (int i = 0; i < many; i++) {
+                asked.add(from + (to - from) * i / (many - 1.0));
+            }
+        } else {
+            throw new IllegalArgumentException("Give values, or from and to");
+        }
+        if (asked.isEmpty() || asked.size() > 12) {
+            throw new IllegalArgumentException("Between 1 and 12 settings at a time");
+        }
+        int trials = Request.or(r.trials(), 1000);
+        if (trials < 1 || (long) trials * asked.size() > 200_000) {
+            throw new IllegalArgumentException("At most 200,000 trials in all; " + trials + " each over " + asked.size() + " settings is more");
+        }
+        long start = System.nanoTime();
+        var points = new ArrayList<Point>();
+        for (double value : asked) {
+            Request one = with(r, over, value);
+            Design design = one.design();
+            double until = Request.or(one.until(), Math.min(design.followUp(), 1.4 * design.censoringScale()));
+            long each = System.nanoTime();
+            Lab.Outcome outcome = lab.simulate(design, Request.or(one.seed(), 1), Request.or(one.first(), 0), trials, Request.or(one.interval(), 6), until, -1, one.splines());
+            int crossed = outcome.summary().crossed();
+            double[] range = Summary.interval(crossed, trials);
+            Power power = tests != null && tests ? Power.of(design, Request.or(one.seed(), 1), Request.or(one.first(), 0), Math.min(trials, 20_000)) : null;
+            points.add(new Point(value, trials, crossed, (double) crossed / trials, range[0], range[1], power == null ? null : power.logRank(), power == null ? null : power.changing(),
+                    (System.nanoTime() - each) / 1e9));
+        }
+        return new Sweep(over, List.copyOf(points), lab.device(), (System.nanoTime() - start) / 1e9, r);
     }
 
     private static float[] part(float[] curves, int arm) {
