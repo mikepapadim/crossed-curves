@@ -21,7 +21,7 @@ docker build -t crossed-curves -f Containerfile .
 docker run --rm -p 127.0.0.1:8109:8109 crossed-curves
 ```
 
-Or with [JBang](https://www.jbang.dev), which also uses an NVIDIA GPU if there is one: `jbang Demo.java`. Or with JDK 25: `./run.sh`.
+Or with [JBang](https://www.jbang.dev), without cloning anything; it also uses an NVIDIA GPU if there is one: `jbang crossed@mikepapadim`. Or with JDK 25, in a clone: `./run.sh`.
 
 Then open http://localhost:8109.
 
