@@ -127,6 +127,8 @@ public final class Simulation {
         return splines ? cpuSplines(design, seed, first, trials) : cpu(design, seed, first, trials, true);
     }
 
+    /** So many of the next batches on the GPU count as not finished, for the test. */
+    static int breaking;
     private static final java.util.concurrent.atomic.AtomicInteger RUNS = new java.util.concurrent.atomic.AtomicInteger(0x1234567);
     private static final java.util.concurrent.atomic.AtomicInteger FAILED = new java.util.concurrent.atomic.AtomicInteger();
 
@@ -154,6 +156,10 @@ public final class Simulation {
         Tensor numbers = Tensor.of(design.numbers(), 2 * Draw.EACH + 2);
         Tensor[] out = SIMULATE.applyAll(new int[] {room, most, splines ? 1 : 0}, null, run, numbers);
         int[] done = out[4].toIntArray();
+        if (breaking > 0) { // only tests set it
+            breaking--;
+            done[done.length / 2] = number - 1;
+        }
         for (int i = 0; i < done.length; i++) {
             if (done[i] != number) {
                 throw new Unfinished("The GPU did not finish part " + i % Kernels.PARTS + " of " + room + " trials with " + most + " patients");

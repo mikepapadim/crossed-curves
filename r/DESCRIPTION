@@ -1,0 +1,11 @@
+Package: crossedcurves
+Title: Ask Crossed Curves Whether Smoothed Hazards Cross by Chance
+Version: 1.1.0
+Authors@R: person("mikepapadim", role = c("aut", "cre"), email = "mikepapadim@users.noreply.github.com")
+Description: Simulates two-arm trials with proportional or changing hazards, smooths the hazards as the packages 'muhaz' and
+    'bshazard' do, and counts how often they cross. The work is done by the program Crossed Curves, which runs on this
+    computer; this package starts it, sends the questions and draws the answers.
+License: Apache License (>= 2)
+URL: https://github.com/mikepapadim/crossed-curves
+Imports: graphics, grDevices, httr2, utils
+Encoding: UTF-8

@@ -106,6 +106,22 @@ class SimulationTest {
             assertEquals(all.share(i), parts.share(i));
             assertEquals(all.strength(i), parts.strength(i));
         }
-        assertEquals(0, Simulation.failed());
+    }
+
+    /** A batch that the GPU did not finish is never used: it is repeated, and then the CPU does it. */
+    @Test
+    void repeatsWhatTheGpuLeft() {
+        assumeTrue(Simulation.onGpu());
+        Simulation.Batch right = Simulation.run(study(60), 3, 0, 200);
+        for (int times = 1; times <= 2; times++) {
+            int before = Simulation.failed();
+            Simulation.breaking = times;
+            Simulation.Batch batch = Simulation.run(study(60), 3, 0, 200);
+            assertEquals(times, Simulation.failed() - before);
+            assertEquals(0, Simulation.breaking);
+            for (int i = 0; i < 200; i++) {
+                assertEquals(right.crossed(i), batch.crossed(i));
+            }
+        }
     }
 }

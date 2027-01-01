@@ -40,14 +40,18 @@ A result can be saved as CSV, JSON, SVG or PNG. Settings and seed can be saved t
 ## Use it from R
 
 ```r
-library(httr2)
-r <- request("http://localhost:8109/api/simulate") |>
-  req_body_json(list(patients = 300, hazardRatio = 0.7, trials = 10000)) |>
-  req_perform() |> resp_body_json(simplifyVector = TRUE)
-c(r$rate, r$low, r$high)
+remotes::install_github("mikepapadim/crossed-curves", subdir = "r")
+library(crossedcurves)
+cc_start()                                   # starts the program with JBang, if it does not run yet
+
+mine <- cc_check(read.csv("trial.csv"))      # time, event, arm; or an ADTTE data set
+mine                                         # how often chance alone gives a crossing as strong
+plot(mine)
+cc_plan(patients = 300, hazardRatio = 0.7)   # how often a planned trial would cross
+cc_power(patients = 300, earlyRatio = 1, changeAt = 12, hazardRatio = 0.6)  # an effect that starts late
 ```
 
-[examples/from-r.R](examples/from-r.R) also checks a trial and draws the curves. http://localhost:8109/openapi describes every field.
+Without the package, two or three lines of `httr2` do the same: [examples/from-r.R](examples/from-r.R). http://localhost:8109/openapi describes every field.
 
 ## Can I believe the numbers?
 
