@@ -355,6 +355,7 @@ async function report() {
   add('h2', 'How far can the curves be trusted?'); add('p', 'Share of simulated trials whose curves cross while at least this many patients are at risk in both arms.'); copy('trusted');
   if (!own && !$('power').classList.contains('stale')) { add('h2', 'What the usual tests would find'); copy('power', 'power-note'); }
   if (!own && map && map.cells.size === MAP_PATIENTS.length * MAP_RATIOS.length) { add('h2', `Patients against hazard ratio: ${$('map-what').selectedOptions[0].textContent.toLowerCase()}`); copy('map'); }
+  if (!own && swept) { add('h2', `How much does ${SWEEPS[swept.over].name.toLowerCase()} matter?`); copy('sweep-legend', 'sweep', 'sweep-note'); }
   add('h2', 'Settings, to repeat it'); add('p', `Smoother: as ${smoother}. ${result.trials.toLocaleString('en')} trials with seed ${result.settings.seed ?? 1} on the ${result.device}. Crossed Curves ${s.release}, ${new Date().toISOString().slice(0, 10)}. Save this text as a .json file and open it with "Open settings".`);
   add('pre', JSON.stringify({...settings, trials: result.trials, smoother}, null, 1));
   const end = add('p'); end.append(Object.assign(page.createElement('small'), {textContent: 'For research and exploration, not a validated system for regulatory submissions or medical decisions. Crossed Curves is an independent project, not affiliated with AstraZeneca. https://github.com/mikepapadim/crossed-curves'}));
