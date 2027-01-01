@@ -233,6 +233,18 @@ function verdict() {
     : `Fitted to your trial: Weibull times with a hazard ratio of ${short(f.ratio)} (about ${short(f.low)} to ${short(f.high)}), and Weibull censoring. Change them to see how much the answer depends on them.`;
 }
 
+/* Log-rank test, restricted means and the test of proportional hazards, in the same simulated trials. */
+async function drawPower() {
+  const mine = asked, s = JSON.stringify(settings);
+  try {
+    const p = await post('/api/power', JSON.stringify({...settings, trials: 4000}));
+    if (mine !== asked || s !== JSON.stringify(settings)) return;
+    $('power').replaceChildren(table(['', 'Share of trials'], [
+      ['Log-rank test: treatment better', percent(p.logRank, 1)], ['Log-rank test: control better', percent(p.harm, 1)], ['Restricted mean time: treatment better', percent(p.mean, 1)],
+      ['Test of proportional hazards: ratio changes with time', percent(p.changing, 1)]]));
+    $('power-note').textContent = `Each test at the two-sided 5 % level, in ${p.trials.toLocaleString('en')} trials with ${Math.round(p.events).toLocaleString('en')} events on average. Nine in ten Cox hazard ratios lie between ${short(p.ratioLow)} and ${short(p.ratioHigh)}; the middle one is ${short(p.ratio)}.`;
+  } catch { $('power-note').textContent = ''; }
+}
 async function post(address, body, type = 'application/json') {
   const answer = await fetch(address, {method: 'POST', headers: {'Content-Type': type}, body}), value = await answer.json().catch(() => ({}));
   if (!answer.ok) throw new Error(value.problem || 'The server could not do that');
@@ -247,7 +259,7 @@ async function run(trials) {
   const mine = asked, late = setTimeout(() => $('work').classList.add('busy'), 400);
   try {
     const r = await post('/api/simulate', JSON.stringify({...settings, smoother, trials, curves: 60}));
-    if (mine === asked) { result = r; problem(''); show(); }
+    if (mine === asked) { result = r; problem(''); show(); if (trials === 10000 && !wanted && view === 'design') drawPower(); }
   } catch (e) { if (mine === asked) { problem(e.message); trials = 10000; } }
   clearTimeout(late); $('work').classList.remove('busy'); flying = false;
   if (wanted) run(1000);
@@ -333,6 +345,12 @@ r <- request(server) |> req_url_path_append("simulate") |>
 c(r$rate, r$low, r$high)   # crossing rate and its 95 % interval
 r$trusted                  # the rate, if the curves are read only while so many are at risk
 r$controlByTime            # mean absolute errors, as in the study
+
+# What would the log-rank test, the restricted mean time and the test of proportional hazards find?
+p <- request(server) |> req_url_path_append("power") |>
+  req_body_json(list(${fields}, trials = 10000)) |>
+  req_perform() |> resp_body_json()
+c(p$logRank, p$mean, p$changing)
 
 # Check a trial: a data frame with the columns time, event and arm
 trial <- read.csv(text = resp_body_string(req_perform(request(paste0(server, "/example")))))

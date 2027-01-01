@@ -27,6 +27,11 @@ public record Classic(double ratio, double low, double high, double logRank, dou
     public record Arm(double[] time, double[] alive, double[] seen, Double median, double mean, double error) {
     }
 
+    /** Without the curves. */
+    Classic small() {
+        return new Classic(ratio, low, high, logRank, proportional, slope, null, until, gain, gainLow, gainHigh, gainP);
+    }
+
     private static final double Z = 1.959963984540054;
 
     public static Classic of(double[][] time, int[][] event) {

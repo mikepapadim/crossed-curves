@@ -79,4 +79,21 @@ class ClassicTest {
             assertTrue(w < 1e-6);
         }
     }
+
+    /** The level of the tests without an effect, and the power of the log-rank test beside the formula of Schoenfeld (1981). */
+    @Test
+    void powerAsExpected() {
+        Power none = Power.of(Design.proportional(200, 200, 1.2, 30, 1, 3, 60, 80, 0.1), 2, 0, 20_000);
+        System.out.println("no effect: " + none);
+        assertEquals(0.025, none.logRank(), 0.005);
+        assertEquals(0.025, none.harm(), 0.005);
+        assertEquals(0.025, none.mean(), 0.005);
+        assertEquals(0.05, none.changing(), 0.007);
+        Power some = Power.of(Design.proportional(200, 200, 1.2, 30, 0.75, 3, 60, 80, 0.1), 2, 0, 20_000);
+        System.out.println("ratio 0.75: " + some);
+        double z = -Math.log(0.75) * Math.sqrt(some.events() / 4) - 1.959964;
+        double formula = z > 0 ? 1 - Classic.tail(z * z) / 2 : Classic.tail(z * z) / 2;
+        assertEquals(formula, some.logRank(), 0.02);
+        assertEquals(0.05, some.changing(), 0.007);
+    }
 }

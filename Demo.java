@@ -23,6 +23,7 @@
 //SOURCES src/main/java/demo/crossed/trial/Fast.java
 //SOURCES src/main/java/demo/crossed/trial/Fit.java
 //SOURCES src/main/java/demo/crossed/trial/Kernels.java
+//SOURCES src/main/java/demo/crossed/trial/Power.java
 //SOURCES src/main/java/demo/crossed/trial/Simulation.java
 //SOURCES src/main/java/demo/crossed/trial/Smoother.java
 //SOURCES src/main/java/demo/crossed/trial/Spline.java

@@ -1,6 +1,6 @@
 # Validation against R
 
-Compared with R 4.1.2, `muhaz` 1.2.6.5, `bshazard` 1.2 and `survival`, all with default settings. `./mvnw test` repeats every row, the crossing rates of the kernels with 20,000 trials instead of 60,000; [reference/make.R](reference/make.R) made the numbers of R. Differences 1 to 3 below were measured once, by hand.
+Compared with R 4.1.2, `muhaz` 1.2.6.5, `bshazard` 1.2 and `survival`, all with default settings. `./mvnw test` repeats every row, the crossing rates of the kernels with 20,000 trials instead of 60,000; [reference/make.R](reference/make.R) and [reference/classic.R](reference/classic.R) made the numbers of R. Differences 1 to 3 below were measured once, by hand.
 
 | What | R | Here | Accepted |
 |---|---|---|---|
@@ -14,6 +14,10 @@ Compared with R 4.1.2, `muhaz` 1.2.6.5, `bshazard` 1.2 and `survival`, all with 
 | Splines: the same, 1,000 per arm | 25.5 % of 4,000 | 25.2 % of 20,480 | 3.5 standard errors |
 | Mean errors by time and patients at risk, constant hazard and mixture | 112 rows | 111 agree | 4.5 standard errors |
 | Weibull fit with one hazard ratio, 50 trials (`survreg`) | | equal | |
+| Cox ratio with interval, log-rank test, `cox.zph`, restricted means with errors, medians: 60 trials, half with many ties | | largest relative difference 0.0000001 % | 0.0001 % |
+| Hazards in steps with one ratio, 12 trials (Poisson regression with `glm`) | | equal | 0.0001 % |
+| Level of the three tests without an effect, 20,000 trials | 2.5 % on each side, 5 % | 2.7, 2.6, 2.6 and 4.9 % | 0.5 and 0.7 points |
+| Power of the log-rank test, ratio 0.75, 310 events | 71.6 % by the formula of Schoenfeld | 71.3 % | 2 points |
 | Kernels on GPU and CPU, 6,144 trials | | same answer in all; in another run of 10,000, 4,325 and 4,324 cross | |
 
 ## Known differences
@@ -30,4 +34,4 @@ Compared with R 4.1.2, `muhaz` 1.2.6.5, `bshazard` 1.2 and `survival`, all with 
 - **How strongly curves cross.** The logarithm of the hazard ratio is read each time some more patients have left, up to 40 times. Its mean above 0 and its mean below 0 are taken, and the smaller one is the strength.
 - **The words.** *Common*: at least 20 % of the simulated trials cross as strongly. *Not unusual*: at least 5 %. *Uncommon*: fewer.
 - **How well this works.** 200 simulated trials of 400 patients per arm each: with one hazard ratio (0.7), 3 were called uncommon. With hazards that cross a little (Weibull shapes 1 and 1.5), 198 were, and with hazards that cross clearly (0.8 and 2.2), all 200.
-- **What it leaves out.** The fitted assumptions are taken as true. Their uncertainty is not simulated; move the sliders to see how much it matters. Times that are far from Weibull need other tools.
+- **What it leaves out.** The fitted assumptions are taken as true. Their uncertainty is not simulated; move the sliders to see how much it matters. For times that are far from Weibull, choose hazards in steps.

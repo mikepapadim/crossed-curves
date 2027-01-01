@@ -29,8 +29,9 @@ Then open http://localhost:8109.
 
 ## What it answers
 
-- **Check a trial.** Open a CSV file with the columns `time`, `event` (1 or 0) and `arm`. Weibull times with one hazard ratio are fitted to it, and Weibull censoring. Trials with these assumptions are simulated, and you see how many cross at least as strongly as yours. You can change every assumption.
-- **Plan a trial.** Choose patients, hazard ratio, event times and censoring, and see how often the curves will cross by chance.
+- **Check a trial.** Open a CSV file with the columns `time`, `event` (1 or 0) and `arm`, or an ADTTE data set as CSV (`AVAL`, `CNSR`, `TRT01P`, `PARAMCD`), with any number of arms and endpoints to choose from. One hazard ratio is fitted to it, with Weibull hazards or with hazards in steps, which assume no shape. Trials with these assumptions are simulated, and you see how many cross at least as strongly as yours. You can change the assumptions.
+- **The usual numbers beside it.** Kaplan-Meier curves with the numbers at risk, log cumulative hazards, Cox hazard ratio, log-rank test, test of proportional hazards, and restricted mean time.
+- **Plan a trial.** Choose patients, hazard ratio, event times and censoring, and see how often the curves will cross by chance. The ratio can also change once: an effect that starts late, fades or reverses. You see what the log-rank test, the restricted mean time and the test of proportional hazards would find.
 - **How far can the curves be trusted?** Most chance crossings come from the end, where few patients are left. With 300 patients per arm and a hazard ratio of 0.7, 41 % of the trials cross to the end of the curves, 18 % while at least 30 patients are at risk, and 11 % while at least 50 are.
 - **Errors of the smoother**, by time and by patients at risk, as in the study.
 
@@ -50,7 +51,7 @@ c(r$rate, r$low, r$high)
 
 ## Can I believe the numbers?
 
-Compare them: [VALIDATION.md](VALIDATION.md) has our numbers beside those of R, the known differences, and how to repeat it all. In short, on the same data the kernel smoother chooses the same bandwidths as `muhaz` in all 36 test data sets, the splines equal `bshazard` to 6 digits, and crossing rates agree within the error of the simulation.
+Compare them: [VALIDATION.md](VALIDATION.md) has our numbers beside those of R, the known differences, and how to repeat it all. In short, on the same data the kernel smoother chooses the same bandwidths as `muhaz` in all 36 test data sets, the splines equal `bshazard` to 6 digits, crossing rates agree within the error of the simulation, and the Cox model and the tests equal those of `survival` to 8 digits.
 
 ## How fast?
 

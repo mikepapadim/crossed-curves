@@ -10,6 +10,7 @@ import demo.crossed.trial.Classic;
 import demo.crossed.trial.Crossing;
 import demo.crossed.trial.Design;
 import demo.crossed.trial.Fit;
+import demo.crossed.trial.Power;
 import demo.crossed.trial.Simulation;
 import demo.crossed.trial.Smoother;
 import demo.crossed.trial.Spline;
@@ -180,6 +181,19 @@ public class LabApi {
         }
         return new Result(trials, summary.crossed(), (double) summary.crossed() / trials, range[0], range[1], r.observedStrength == null ? null : summary.atLeast(), summary.trusted(), summary.shares(),
                 summary.band(0), summary.band(1), summary.byTime(0), summary.byRisk(0), summary.byTime(1), summary.byRisk(1), pairs, lab.device(), outcome.seconds(), r);
+    }
+
+    @POST
+    @Path("/power")
+    @Operation(summary = "Simulate trials and count what the usual tests find", description = "Takes the settings of /api/simulate. Log-rank test, restricted mean time and test of proportional hazards, each at the two-sided 5 % level. At most 100,000 trials at a time.")
+    public Power power(Request request) {
+        Request r = request == null ? new Request() : request;
+        int trials = Request.or(r.trials, 1000);
+        int first = Request.or(r.first, 0);
+        if (trials < 1 || trials > 100_000 || first < 0 || first > 1_000_000_000) {
+            throw new IllegalArgumentException("Between 1 and 100,000 trials at a time");
+        }
+        return Power.of(r.design(), Request.or(r.seed, 1), first, trials);
     }
 
     private static float[] part(float[] curves, int arm) {
