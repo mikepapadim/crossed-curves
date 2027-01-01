@@ -243,7 +243,8 @@ async function drawPower() {
       ['Log-rank test: treatment better', percent(p.logRank, 1)], ['Log-rank test: control better', percent(p.harm, 1)], ['Restricted mean time: treatment better', percent(p.mean, 1)],
       ['Test of proportional hazards: ratio changes with time', percent(p.changing, 1)]]));
     $('power-note').textContent = `Each test at the two-sided 5 % level, in ${p.trials.toLocaleString('en')} trials with ${Math.round(p.events).toLocaleString('en')} events on average. Nine in ten Cox hazard ratios lie between ${short(p.ratioLow)} and ${short(p.ratioHigh)}; the middle one is ${short(p.ratio)}.`;
-  } catch { $('power-note').textContent = ''; }
+    $('power').classList.remove('stale');
+  } catch (e) { $('power').replaceChildren(); $('power-note').textContent = e.message; }
 }
 async function post(address, body, type = 'application/json') {
   const answer = await fetch(address, {method: 'POST', headers: {'Content-Type': type}, body}), value = await answer.json().catch(() => ({}));
@@ -265,7 +266,7 @@ async function run(trials) {
   if (wanted) run(1000);
   else if (trials < 10000) timer = setTimeout(() => run(10000), 350); // first fast, then exact
 }
-function change() { clearTimeout(timer); writeR(); run(1000); }
+function change() { clearTimeout(timer); $('power').classList.add('stale'); writeR(); run(1000); }
 
 function sliders() {
   $('sliders').replaceChildren(...FIELDS.filter(([k]) => settings[k] !== undefined && !(settings.second > 0 && (k === 'hazardRatio' || k === 'shape' || k === 'scale')) && !(view === 'errors' && k === 'hazardRatio')).map(([key, name, low, high, step]) => {
