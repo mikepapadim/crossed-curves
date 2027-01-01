@@ -56,6 +56,7 @@ mine                                         # how often chance alone gives a cr
 plot(mine)
 cc_plan(patients = 300, hazardRatio = 0.7)   # how often a planned trial would cross
 cc_power(patients = 300, earlyRatio = 1, changeAt = 12, hazardRatio = 0.6)  # an effect that starts late
+cc_sweep("hazardRatio", values = c(1, 0.9, 0.8, 0.7, 0.6), tests = TRUE)   # how much one assumption matters
 ```
 
 Without the package, two or three lines of `httr2` do the same: [examples/from-r.R](examples/from-r.R). http://localhost:8109/openapi describes every field.

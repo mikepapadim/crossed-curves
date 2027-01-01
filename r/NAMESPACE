@@ -1,4 +1,4 @@
-export(cc_check, cc_plan, cc_power, cc_start)
+export(cc_check, cc_plan, cc_power, cc_start, cc_sweep)
 S3method(print, cc_check)
 S3method(print, cc_plan)
 S3method(plot, cc_check)

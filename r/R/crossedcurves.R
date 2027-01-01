@@ -45,6 +45,20 @@ cc_power <- function(patients = 300, hazardRatio = 0.7, ..., trials = 10000, see
   as.data.frame(ask("power", function(r) httr2::req_body_json(r, s)))
 }
 
+cc_sweep <- function(over = c("patients", "hazardRatio", "followUp", "censoringScale", "shape", "changeAt"), values = NULL,
+                     from = NULL, to = NULL, steps = 5, tests = FALSE, ..., smoother = c("muhaz", "bshazard"), trials = 2000, seed = 1) {
+  over <- match.arg(over)
+  s <- settings(..., smoother = match.arg(smoother), trials = trials, seed = seed)
+  query <- list(over = over, tests = if (isTRUE(tests)) "true" else "false")
+  if (!is.null(values)) query$values <- paste(values, collapse = ",")
+  else if (!is.null(from) && !is.null(to)) query <- c(query, list(from = from, to = to, steps = steps))
+  else stop("Give values, or from and to.", call. = FALSE)
+  swept <- ask("sweep", function(r) httr2::req_body_json(do.call(httr2::req_url_query, c(list(r), query)), s))
+  points <- swept$points
+  names(points)[names(points) == "value"] <- over
+  structure(points, over = over, device = swept$device, seconds = swept$seconds)
+}
+
 cc_check <- function(data, control = NULL, treated = NULL, endpoint = NULL, smoother = c("muhaz", "bshazard"),
                      hazards = c("weibull", "steps"), trials = 10000, seed = 1) {
   lines <- utils::capture.output(utils::write.csv(data, row.names = FALSE))

@@ -21,5 +21,14 @@ like <- ask("simulate", \(r) req_body_json(r, settings))
 cat(sprintf("The treated hazard is at or above control for %.0f %% of the time. By chance, %.1f %% of the trials cross as strongly.\n",
             100 * mine$share, 100 * like$asStrong / like$trials))
 
-# 3. The curves, to plot them yourself
+# 3. How much does one assumption matter? The same trials at several hazard ratios, with the log-rank test beside them
+swept <- ask("sweep?over=hazardRatio&values=1,0.9,0.8,0.7,0.6,0.5&tests=true",
+             \(r) req_body_json(r, list(patients = 300, trials = 2000, seed = 1)))
+print(data.frame(hazard_ratio = swept$points$value, cross = swept$points$rate,
+                 low = swept$points$low, high = swept$points$high, log_rank = swept$points$logRank))
+plot(swept$points$value, swept$points$rate, type = "b", ylim = c(0, 1), xlim = rev(range(swept$points$value)),
+     xlab = "True hazard ratio", ylab = "Share of trials", main = "Crossing, and what the log-rank test finds")
+lines(swept$points$value, swept$points$logRank, type = "b", lty = 2)
+
+# 4. The curves, to plot them yourself
 matplot(like$control$time, cbind(like$control$middle, like$treated$middle), type = "l", lty = 1, xlab = "Time", ylab = "Hazard")
