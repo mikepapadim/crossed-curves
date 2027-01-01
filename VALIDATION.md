@@ -21,6 +21,14 @@ Compared with R 4.1.2, `muhaz` 1.2.6.5, `bshazard` 1.2 and `survival`, all with 
 | Kernels on GPU and CPU, 6,144 trials | | same answer in all; in another run of 10,000, 4,325 and 4,324 cross | |
 
 
+## Metal, on everything added since
+
+A second Apple-silicon run on 2027-01-02, on the code as it stands: `"device":"GPU (Metal)"`, started in 636 ms
+plainly and 352 ms with the Leyden cache, 5,808 trials a second with the muhaz smoother at 300 per arm and 7,322
+with bshazard. The sweep gave 94 %, 59 % and 28 % crossing with the log-rank test finding 2 %, 67 % and 100 %, the
+same figures as CUDA and as the container on plain CPU cores, and the refusals answer in words there too. The
+example trial came out at 40.0 % against 40.1 % on CUDA, which is the sampling error of two runs of 10,000 trials.
+
 ## The R package, against the running app
 
 Every function of `r/` was called against a live app on 2027-01-01, with the project's own R library:
